@@ -1,2 +1,1 @@
--- Plugin version, shown in Settings > About. Keep in sync with the git tag (vX.Y.Z).
-return "0.2.0"
+return "0.3.0"
