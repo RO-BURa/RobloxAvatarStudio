@@ -40,6 +40,8 @@ without leaving Studio.
   pause, pose freeze
 - **Viewport panel**: quick buttons, worn-items price total with buy links
 - Korean / English UI (auto from Studio / Windows language), dark and light themes
+- **Scriptable**: an API on `_G.AvatarStudio_akspp` for the command bar, other plugins
+  and AI tools — see [docs/API.md](docs/API.md)
 
 ## Install
 
