@@ -332,7 +332,7 @@ function Rig.isSupported(item): boolean
 	if item.ItemType == "Bundle" then
 		return true
 	end
-	return item.AssetType ~= nil and (ACCESSORY[item.AssetType] ~= nil or PROPS[item.AssetType] ~= nil)
+	return item.AssetType ~= nil and (ACCESSORY[item.AssetType] ~= nil or PROPS[item.AssetType] ~= nil or item.AssetType == "Gear")
 end
 
 -------------------------------------------------------------------------------
@@ -888,7 +888,20 @@ end
 
 -- Model of baseDesc wearing item (for previews). Not parented.
 function Rig.previewModel(baseDesc: HumanoidDescription, item, rigType: string?, extras: { Instance }?): Model
+	-- whole-model save (non-standard rig): show the real body
+	local body = Rig.bodyOf(extras)
+	if body then
+		return Rig.bodyCopy(body)
+	end
 	local desc = baseDesc:Clone()
+	if item and item.AssetType == "Gear" then
+		local tool = Rig.loadGear(item.Id)
+		if tool then
+			extras = table.clone(extras or {})
+			table.insert(extras :: { Instance }, tool)
+		end
+		item = nil
+	end
 	if item then
 		local bypass = Rig.bypassLimits
 		Rig.bypassLimits = false
@@ -1027,9 +1040,130 @@ function Rig.toggleItem(item): (boolean, any)
 	return true, nowOn
 end
 
--- Everything currently worn: {id, assetType}
-function Rig.wearing(desc: HumanoidDescription?): { { id: number, assetType: string } }
+-------------------------------------------------------------------------------
+-- Gear: catalog tools. Not part of a HumanoidDescription, so it's a Tool put in
+-- the rig (marked with its asset id) and held like any tool. One at a time.
+-------------------------------------------------------------------------------
+local function record(label: string, fn: () -> ())
+	local recording = ChangeHistoryService:TryBeginRecording(label)
+	local ok, err = pcall(fn)
+	if recording then
+		ChangeHistoryService:FinishRecording(recording, if ok then Enum.FinishRecordingOperation.Commit else Enum.FinishRecordingOperation.Cancel)
+	end
+	return ok, err
+end
+
+local GEAR_ATTR = "AS_Gear"
+Rig.GEAR_ATTR = GEAR_ATTR
+local gearCache = {}
+
+-- A fresh copy of the gear's Tool. Gear is made by Roblox only, so its scripts
+-- are kept (they only run in play tests).
+function Rig.loadGear(id: number): (Tool?, string?)
+	if not gearCache[id] then
+		local ok, objs = pcall(function()
+			return game:GetObjects("rbxassetid://" .. id)
+		end)
+		if not ok or type(objs) ~= "table" then
+			local ok2, model = pcall(function()
+				return game:GetService("InsertService"):LoadAsset(id)
+			end)
+			if not ok2 then
+				return nil, tostring(objs)
+			end
+			objs = model:GetChildren()
+		end
+		for _, o in objs do
+			if o:IsA("Tool") then
+				gearCache[id] = o
+				break
+			end
+		end
+		if not gearCache[id] then
+			return nil, "기어에서 Tool을 찾지 못함"
+		end
+	end
+	local tool = gearCache[id]:Clone()
+	tool:SetAttribute(GEAR_ATTR, id)
+	tool:SetAttribute(CUSTOM_ATTR, true)
+	for _, d in tool:GetDescendants() do
+		if d:IsA("BasePart") then
+			d.Anchored = false
+			d.Locked = false
+		end
+	end
+	return tool
+end
+
+-- { [gearId] = Tool } on a rig
+function Rig.gearOf(model: Model?): { [number]: Tool }
 	local out = {}
+	for _, t in Rig.tools(model) do
+		local id = t:GetAttribute(GEAR_ATTR)
+		if type(id) == "number" then
+			out[id] = t
+		end
+	end
+	return out
+end
+
+-- Wear / take off gear on every selected rig, one undo step.
+-- want = nil toggles (based on the main target). Returns (ok, nowOn | err, rigCount)
+function Rig.setGearAll(id: number, want: boolean?): (boolean, any, number)
+	local list = Rig.allTargets()
+	if #list == 0 then
+		return false, "대상 리그가 없음", 0
+	end
+	if want == nil then
+		want = Rig.gearOf(list[1])[id] == nil
+	end
+	local template, err
+	if want then
+		template, err = Rig.loadGear(id)
+		if not template then
+			return false, err, 0
+		end
+	end
+	local n = 0
+	local ok, recErr = record(if want then "Wear gear" else "Remove gear", function()
+		for _, model in list do
+			local humanoid = model:FindFirstChildOfClass("Humanoid")
+			local worn = Rig.gearOf(model)
+			if want then
+				-- a rig holds one tool: swap out other gear
+				for gid, t in worn do
+					if gid ~= id then
+						t.Parent = nil
+					end
+				end
+				if not worn[id] and humanoid then
+					local copy = (template :: Tool):Clone()
+					copy.Parent = model
+					pcall(humanoid.EquipTool, humanoid, copy)
+				end
+				n += 1
+			elseif worn[id] then
+				worn[id].Parent = nil
+				n += 1
+			end
+		end
+	end)
+	if template then
+		template:Destroy()
+	end
+	Rig.changed:Fire()
+	if not ok then
+		return false, tostring(recErr), 0
+	end
+	return true, want, n
+end
+
+-- Everything currently worn: {id, assetType}. With model, its gear too.
+function Rig.wearing(desc: HumanoidDescription?, model: Model?): { { id: number, assetType: string } }
+	local out = {}
+	for id in Rig.gearOf(model) do
+		table.insert(out, { id = id, assetType = "Gear" })
+	end
 	if not desc then
 		return out
 	end
@@ -1270,15 +1404,24 @@ function Rig.deserialize(t): HumanoidDescription
 	if type(t) ~= "table" then
 		t = {}
 	end
-	for prop, v in (if type(t.p) == "table" then t.p else {}) do
-		pcall(function()
-			desc[prop] = v
-		end)
+	-- only the known fields (a code must not be able to set Name, Parent, ...)
+	local p = if type(t.p) == "table" then t.p else {}
+	for _, prop in SCALAR do
+		local v = p[prop]
+		if type(v) == "number" or type(v) == "string" then
+			pcall(function()
+				desc[prop] = v
+			end)
+		end
 	end
-	for prop, hex in (if type(t.c) == "table" then t.c else {}) do
-		pcall(function()
-			desc[prop] = Color3.fromHex(hex)
-		end)
+	local c = if type(t.c) == "table" then t.c else {}
+	for _, part in Rig.BODY_PARTS do
+		local hex = c[part[1]]
+		if type(hex) == "string" then
+			pcall(function()
+				desc[part[1]] = Color3.fromHex(hex)
+			end)
+		end
 	end
 	local function toVec(v): Vector3?
 		if type(v) == "table" and type(v[1]) == "number" and type(v[2]) == "number" and type(v[3]) == "number" then
@@ -1379,15 +1522,6 @@ function Rig.tools(model: Model?): { Tool }
 	return out
 end
 
-local function record(label: string, fn: () -> ())
-	local recording = ChangeHistoryService:TryBeginRecording(label)
-	local ok, err = pcall(fn)
-	if recording then
-		ChangeHistoryService:FinishRecording(recording, if ok then Enum.FinishRecordingOperation.Commit else Enum.FinishRecordingOperation.Cancel)
-	end
-	return ok, err
-end
-
 -- Attach a copy of an Accessory or Tool to the target rig.
 function Rig.attachExtra(inst: Instance, model: Model?): (boolean, string?)
 	model = model or Rig.target
@@ -1473,6 +1607,144 @@ function Rig.unpackExtras(b64: string?): { Instance }
 		return SerializationService:DeserializeInstancesAsync(buffer.fromstring(bytes))
 	end)
 	return if ok and type(list) == "table" then list else {}
+end
+
+-------------------------------------------------------------------------------
+-- Whole-model saves. A HumanoidDescription only rebuilds a standard R6 / R15
+-- body, so a rig that isn't one (monsters, custom bodies, extra parts) is saved
+-- as a full copy too: a Model marked AS_Body travelling inside the extras, so
+-- codes, files and place saves carry it with no format change.
+-------------------------------------------------------------------------------
+local BODY_ATTR = "AS_Body"
+local STANDARD_PARTS = {
+	R15 = {
+		"HumanoidRootPart", "Head", "UpperTorso", "LowerTorso",
+		"LeftUpperArm", "LeftLowerArm", "LeftHand", "RightUpperArm", "RightLowerArm", "RightHand",
+		"LeftUpperLeg", "LeftLowerLeg", "LeftFoot", "RightUpperLeg", "RightLowerLeg", "RightFoot",
+	},
+	R6 = { "HumanoidRootPart", "Head", "Torso", "Left Arm", "Right Arm", "Left Leg", "Right Leg" },
+}
+
+-- true when the description alone can rebuild this rig: every standard body
+-- part is there and there are no other loose parts.
+function Rig.isStandard(model: Model?): boolean
+	local humanoid = model and model:FindFirstChildOfClass("Humanoid")
+	if not humanoid then
+		return false
+	end
+	local names = STANDARD_PARTS[if humanoid.RigType == Enum.HumanoidRigType.R6 then "R6" else "R15"]
+	local set = {}
+	for _, n in names do
+		set[n] = true
+		local p = (model :: Model):FindFirstChild(n)
+		if not (p and p:IsA("BasePart")) then
+			return false
+		end
+	end
+	for _, c in (model :: Model):GetChildren() do
+		if c:IsA("BasePart") and not set[c.Name] then
+			return false
+		end
+	end
+	return true
+end
+
+-- Type recorded with a save: "R6" | "R15" | "Custom" (whole-model save)
+function Rig.saveTypeOf(model: Model?): string
+	if not Rig.isStandard(model) then
+		return "Custom"
+	end
+	local humanoid = (model :: Model):FindFirstChildOfClass("Humanoid") :: Humanoid
+	return if humanoid.RigType == Enum.HumanoidRigType.R6 then "R6" else "R15"
+end
+
+-- Extras to save with a rig: custom accessories / tools, plus the full copy
+-- when it isn't a standard body.
+function Rig.captureForSave(model: Model, includeCustom: boolean): { Instance }
+	local extras = if includeCustom then Rig.captureExtras(model, true) else {}
+	if not Rig.isStandard(model) then
+		local body = Rig.captureBody(model)
+		if body then
+			table.insert(extras, body)
+		end
+	end
+	return extras
+end
+
+-- Full copy of a rig for saving, marked as the body.
+function Rig.captureBody(model: Model): Model?
+	local wasArchivable = model.Archivable
+	model.Archivable = true
+	local ok, copy = pcall(model.Clone, model)
+	model.Archivable = wasArchivable
+	if not ok or not copy then
+		return nil
+	end
+	copy:SetAttribute(BODY_ATTR, true)
+	return copy
+end
+
+function Rig.bodyOf(instances: { Instance }?): Model?
+	for _, inst in instances or {} do
+		if inst:IsA("Model") and inst:GetAttribute(BODY_ATTR) and inst:FindFirstChildOfClass("Humanoid") then
+			return inst
+		end
+	end
+	return nil
+end
+
+function Rig.bodyCopy(body: Model): Model
+	local m = body:Clone()
+	m:SetAttribute(BODY_ATTR, nil)
+	Util.unlock(m)
+	return m
+end
+
+-- Put a saved whole model in front of the camera and target it.
+function Rig.spawnBody(body: Model, name: string?): Model
+	local model = Rig.bodyCopy(body)
+	model.Name = name or model.Name
+	local recording = ChangeHistoryService:TryBeginRecording("New rig")
+	model.Parent = workspace
+	Util.placeInFront(model)
+	if recording then
+		ChangeHistoryService:FinishRecording(recording, Enum.FinishRecordingOperation.Commit)
+	end
+	Selection:Set({ model })
+	Rig.setTarget(model)
+	return model
+end
+
+-- Scripts inside saved extras / bodies. Codes and files can come from anyone,
+-- and a script on a rig runs as soon as a play test starts.
+function Rig.countScripts(instances: { Instance }): number
+	local n = 0
+	for _, inst in instances do
+		if inst:IsA("LuaSourceContainer") then
+			n += 1
+		end
+		for _, d in inst:GetDescendants() do
+			if d:IsA("LuaSourceContainer") then
+				n += 1
+			end
+		end
+	end
+	return n
+end
+
+function Rig.stripScripts(instances: { Instance }): { Instance }
+	local out = {}
+	for _, inst in instances do
+		if not inst:IsA("LuaSourceContainer") then
+			for _, d in inst:GetDescendants() do
+				if d:IsA("LuaSourceContainer") then
+					d:Destroy()
+				end
+			end
+			table.insert(out, inst)
+		end
+	end
+	return out
 end
 
 -- Put saved extras onto a rig. replace: remove the rig's current customs/tools first.

@@ -90,6 +90,8 @@ Catalog.CATEGORIES = {
 	},
 	{ id = "anims", label = "애니메이션", icon = "person-running", bundles = { "Animations" } },
 	{ id = "emotes", label = "감정표현", icon = "person-jumping", assets = { "EmoteAnimation" } },
+	-- catalog tools; worn as a Tool in the rig (Rig.setGearAll)
+	{ id = "gear", label = "기어", icon = "sword", assets = { "Gear" } },
 }
 
 -- A category's own search ("All" chip) covers every sub-category: its asset /

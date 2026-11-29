@@ -502,6 +502,12 @@ local EN: { [string]: string } = {
 	["-- 번들 전용 (판매 중인 번들 없음)"] = "-- Bundle only (no bundle on sale)",
 	["-- 판매 중지"] = "-- Off sale",
 	["-- 가격 확인 실패 (잠시 후 다시)"] = "-- Price unknown (try again shortly)",
+	["스크립트 %d개 포함 (믿을 수 있는 것만)"] = "Include %d scripts (only if you trust it)",
+	["켜지 않으면 스크립트는 빼고 저장해요. 다른 사람이 준 코드·파일의 스크립트는 플레이 테스트할 때 실행돼요."] = "Unless ticked, scripts are left out. Scripts in someone else's code or file run when you play test.",
+	[" · 통째 저장"] = " · Whole model",
+	["표준 R6/R15 리그가 아니라서 모델을 통째로 저장해요 (몸, 파츠, 툴, 스크립트 포함)"] = "Not a standard R6/R15 rig, so the whole model is saved (body, parts, tools and scripts)",
+	["기어"] = "Gear",
+	["기어에서 Tool을 찾지 못함"] = "No Tool found in the gear",
 }
 
 -- word-order changes that plain fragment replacement can't express

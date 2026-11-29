@@ -1,7 +1,8 @@
 -- "My avatars" page: import avatars (user / outfit / bundle / code·file),
 -- avatars saved on this PC, avatars saved in the place (shared with the team).
 --
--- Share format: "AVS1:" + base64(JSON {v, n = name, d = serialized description}).
+-- Share format: "AVS1:" + base64(JSON {v, n = name, d = serialized description,
+-- x = extras (base64 rbxm: custom accessories, tools, whole body), r = rig type}).
 -- It survives text files and Roblox XML model files, so the same code works for
 -- copy/paste, *.avatar text files and *.avatar.rbxmx files saved from Studio.
 local HttpService = game:GetService("HttpService")
@@ -24,8 +25,8 @@ local MAX_RECENT_USERS = 20
 
 local Avatars = {}
 
-function Avatars.toCode(name: string, serialized, extras: string?): string
-	local json = HttpService:JSONEncode({ v = 1, n = name, d = serialized, x = extras })
+function Avatars.toCode(name: string, serialized, extras: string?, rigType: string?): string
+	local json = HttpService:JSONEncode({ v = 1, n = name, d = serialized, x = extras, r = rigType })
 	return "AVS1:" .. Util.base64Encode(json)
 end
 
@@ -46,6 +47,7 @@ function Avatars.fromCode(text: string): (any?, string?)
 		name = if type(data.n) == "string" then data.n else "가져온 아바타",
 		data = data.d,
 		extras = if type(data.x) == "string" then data.x else nil,
+		rigType = if data.r == "R6" or data.r == "R15" or data.r == "Custom" then data.r else nil,
 	}
 end
 
@@ -124,14 +126,15 @@ function Avatars.mount(gui: GuiObject, ctx)
 			if sv and sv:IsA("StringValue") then
 				local got = Avatars.fromCode(sv.Value)
 				if got then
-					return { desc = Rig.deserialize(got.data), name = got.name, extras = got.extras }
+					return { desc = Rig.deserialize(got.data), name = got.name, extras = got.extras, rigType = got.rigType }
 				end
 			end
 			local desc = if inst:IsA("HumanoidDescription") then inst else inst:FindFirstChildWhichIsA("HumanoidDescription", true)
 			if desc then
 				-- a whole rig: keep its custom accessories and tools too
-				local extras = if inst:FindFirstChildOfClass("Humanoid") then Rig.packExtras(Rig.captureExtras(inst :: Model, true)) else nil
-				return { desc = desc:Clone(), name = inst.Name, extras = extras }
+				local isRig = inst:IsA("Model") and inst:FindFirstChildOfClass("Humanoid") ~= nil
+				local extras = if isRig then Rig.packExtras(Rig.captureForSave(inst :: Model, true)) else nil
+				return { desc = desc:Clone(), name = inst.Name, extras = extras, rigType = if isRig then Rig.saveTypeOf(inst :: Model) else nil }
 			end
 		end
 		return nil
@@ -171,8 +174,8 @@ function Avatars.mount(gui: GuiObject, ctx)
 	---------------------------------------------------------------------------
 	-- Share helpers (code modal, file export/import, selection import)
 	---------------------------------------------------------------------------
-	local function showCode(name: string, serialized, extras: string?)
-		local code = Avatars.toCode(name, serialized, extras)
+	local function showCode(name: string, serialized, extras: string?, rigType: string?)
+		local code = Avatars.toCode(name, serialized, extras, rigType)
 		if #code > 50000 then
 			ctx.openTempScript("AvatarStudio_ShareCode", Lang.t("--[[ Avatar Studio 공유 코드: Ctrl+A, Ctrl+C 로 복사하세요. 이 스크립트는 탭을 닫으면 지워집니다. ]]\n") .. code)
 			status.set(("코드가 길어서(%d자) 스크립트로 열었음 — Ctrl+A, Ctrl+C"):format(#code), "info", 6)
@@ -209,7 +212,7 @@ function Avatars.mount(gui: GuiObject, ctx)
 		task.defer(selectAll)
 	end
 
-	local function exportFile(name: string, serialized, extras: string?)
+	local function exportFile(name: string, serialized, extras: string?, rigType: string?)
 		local model = Instance.new("Model")
 		model.Name = name
 		local desc = Rig.deserialize(serialized)
@@ -217,7 +220,7 @@ function Avatars.mount(gui: GuiObject, ctx)
 		desc.Parent = model
 		local sv = Instance.new("StringValue")
 		sv.Name = DATA_NAME
-		sv.Value = Avatars.toCode(name, serialized, extras)
+		sv.Value = Avatars.toCode(name, serialized, extras, rigType)
 		sv.Parent = model
 		local recording = ChangeHistoryService:TryBeginRecording("Avatar export")
 		model.Parent = game:GetService("ServerStorage")
@@ -260,35 +263,64 @@ function Avatars.mount(gui: GuiObject, ctx)
 	local resultLoading = UI.label(info, { text = "", textSize = 11, color = "text3", order = 3 })
 	local saveRow = UI.frame(info, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 4 })
 	UI.list(saveRow, 6)
-	local current = nil -- {desc, serialized}
+	local current = nil -- {desc, serialized, extras, rigType}
 	UI.button(saveRow, { text = "PC에 저장", icon = "floppy-disk", kind = "primary", size = UDim2.new(1, 0, 0, 30), order = 1, textSize = 13, onClick = function()
 		if current then
-			saveTo("pc", if resultName.Text ~= "" then resultName.Text else "아바타", current.serialized, resultPreview.getView(), current.extras)
+			saveTo("pc", if resultName.Text ~= "" then resultName.Text else "아바타", current.serialized, resultPreview.getView(), current.extras, current.rigType)
 		end
 	end })
 	UI.button(saveRow, { text = "플레이스에 저장", icon = "folder", kind = "secondary", size = UDim2.new(1, 0, 0, 30), order = 2, textSize = 13, onClick = function()
 		if current then
-			saveTo("place", if resultName.Text ~= "" then resultName.Text else "아바타", current.serialized, resultPreview.getView(), current.extras)
+			saveTo("place", if resultName.Text ~= "" then resultName.Text else "아바타", current.serialized, resultPreview.getView(), current.extras, current.rigType)
 		end
 	end })
 
 	local resultToken = 0
-	local function showResult(desc: HumanoidDescription?, name: string?, sub: string?, extras: string?)
+	local scriptToggle = nil
+	-- opts.untrusted: a code / file from someone else (scripts are removed unless
+	-- the user ticks the box); opts.rigType: type recorded in the code
+	local function showResult(desc: HumanoidDescription?, name: string?, sub: string?, extras: string?, opts)
+		opts = opts or {}
 		resultToken += 1
 		local my = resultToken
+		if scriptToggle then
+			scriptToggle.inst:Destroy()
+			scriptToggle = nil
+		end
+		result.Size = UDim2.new(1, 0, 0, 170)
 		if not desc then
 			result.Visible = false
 			current = nil
 			resultPreview.setModel(nil)
 			return
 		end
-		current = { desc = desc, serialized = Rig.serialize(desc), extras = extras }
+		local list = Rig.unpackExtras(extras)
+		local rigType = opts.rigType or (if Rig.bodyOf(list) then "Custom" else nil)
+		current = { desc = desc, serialized = Rig.serialize(desc), extras = extras, rigType = rigType }
+		local nScripts = if opts.untrusted then Rig.countScripts(list) else 0
+		if nScripts > 0 then
+			-- scripts on a rig run as soon as a play test starts: off unless trusted
+			local stripped = Rig.packExtras(Rig.stripScripts(Rig.unpackExtras(extras)))
+			current.extras = stripped
+			result.Size = UDim2.new(1, 0, 0, 204)
+			scriptToggle = UI.checkbox(info, {
+				label = ("스크립트 %d개 포함 (믿을 수 있는 것만)"):format(nScripts),
+				value = false,
+				order = 5,
+				onChange = function(v)
+					if current then
+						current.extras = if v then extras else stripped
+					end
+				end,
+			})
+			UI.tooltip(scriptToggle.inst, "켜지 않으면 스크립트는 빼고 저장해요. 다른 사람이 준 코드·파일의 스크립트는 플레이 테스트할 때 실행돼요.")
+		end
 		result.Visible = true
 		resultName.Text = name or "아바타"
-		resultSub.Text = sub or ""
+		resultSub.Text = (sub or "") .. (if rigType == "Custom" then " · 통째 저장" else "")
 		resultLoading.Text = "미리보기 만드는 중..."
 		task.spawn(function()
-			local ok, model = pcall(Rig.previewModel, desc, nil, nil, Rig.unpackExtras(extras))
+			local ok, model = pcall(Rig.previewModel, desc, nil, nil, list)
 			if my ~= resultToken then
 				if ok and model then
 					model:Destroy()
@@ -520,7 +552,7 @@ function Avatars.mount(gui: GuiObject, ctx)
 					status.set(err, "error", 4)
 					return
 				end
-				showResult(Rig.deserialize(got.data), got.name, "공유 코드", got.extras)
+				showResult(Rig.deserialize(got.data), got.name, "공유 코드", got.extras, { untrusted = true, rigType = got.rigType })
 			end
 			UI.button(row, { text = "불러오기", kind = "primary", size = UDim2.new(0, 80, 1, 0), position = UDim2.new(1, 0, 0, 0), anchor = Vector2.new(1, 0), textSize = 13, onClick = loadCode })
 			codeBox.FocusLost:Connect(function(enter)
@@ -540,7 +572,7 @@ function Avatars.mount(gui: GuiObject, ctx)
 					ctx.openTempScript("AvatarStudio_PasteCode", Lang.t("--[[ 아래에 AVS1 공유 코드를 붙여넣고 이 탭을 닫으면 Avatar Studio가 불러옵니다. ]]\n"), function(text)
 						local got, err = Avatars.fromCode(text)
 						if got then
-							showResult(Rig.deserialize(got.data), got.name, "공유 코드 (스크립트)", got.extras)
+							showResult(Rig.deserialize(got.data), got.name, "공유 코드 (스크립트)", got.extras, { untrusted = true, rigType = got.rigType })
 						elseif string.find(text, "AVS1:", 1, true) then
 							status.set(tostring(err), "error", 5)
 						end
@@ -572,7 +604,7 @@ function Avatars.mount(gui: GuiObject, ctx)
 							-- binary model file: let Roblox deserialize it (any compression)
 							local found = fromModelFile(contents)
 							if found then
-								showResult(found.desc, found.name, "파일: " .. file.Name, found.extras)
+								showResult(found.desc, found.name, "파일: " .. file.Name, found.extras, { untrusted = true, rigType = found.rigType })
 								return
 							end
 							local code = Avatars.codeFromRbxm(contents) -- fallback when the API isn't available
@@ -587,7 +619,7 @@ function Avatars.mount(gui: GuiObject, ctx)
 							status.set(err, "warn", 6)
 							return
 						end
-						showResult(Rig.deserialize(got.data), got.name, "파일: " .. file.Name, got.extras)
+						showResult(Rig.deserialize(got.data), got.name, "파일: " .. file.Name, got.extras, { untrusted = true, rigType = got.rigType })
 					end)
 				end,
 			})
@@ -604,14 +636,20 @@ function Avatars.mount(gui: GuiObject, ctx)
 						if sv and sv:IsA("StringValue") then
 							local got = Avatars.fromCode(sv.Value)
 							if got then
-								showResult(Rig.deserialize(got.data), got.name, "선택: " .. inst.Name, got.extras)
+								showResult(Rig.deserialize(got.data), got.name, "선택: " .. inst.Name, got.extras, { rigType = got.rigType })
 								return
 							end
 						end
 						local desc = if inst:IsA("HumanoidDescription") then inst else inst:FindFirstChildWhichIsA("HumanoidDescription", true)
 						if desc then
-							local rigModel = if inst:FindFirstChildOfClass("Humanoid") then inst else nil
-							showResult(desc:Clone(), inst.Name, "선택: " .. inst:GetFullName(), if rigModel then Rig.packExtras(Rig.captureExtras(rigModel :: Model, true)) else nil)
+							local rigModel = if inst:IsA("Model") and inst:FindFirstChildOfClass("Humanoid") then inst :: Model else nil
+							showResult(
+								desc:Clone(),
+								inst.Name,
+								"선택: " .. inst:GetFullName(),
+								if rigModel then Rig.packExtras(Rig.captureForSave(rigModel, true)) else nil,
+								{ rigType = if rigModel then Rig.saveTypeOf(rigModel) else nil }
+							)
 							return
 						end
 					end
@@ -839,10 +877,15 @@ function Avatars.mount(gui: GuiObject, ctx)
 		local modal = UI.modal(root, { title = if where == "place" then "플레이스에 저장" else "PC에 저장", width = 340, height = 470, footer = true })
 		local pv = Preview.new(modal.body, { size = UDim2.new(1, 0, 0, 200), order = 1, root = root })
 		local includeCustom, includeTools = true, true
+		-- not a standard R6/R15 body: the description can't rebuild it, keep a full copy
+		local whole = not Rig.isStandard(Rig.target)
 		local function rebuildPreview()
 			task.spawn(function()
 				local extras = {}
-				if includeCustom then
+				if whole then
+					local body = Rig.captureBody(Rig.target :: Model)
+					extras = if body then { body } else {}
+				elseif includeCustom then
 					extras = Rig.captureExtras(Rig.target, includeTools)
 				elseif includeTools then
 					for _, t in Rig.tools(Rig.target) do
@@ -857,6 +900,17 @@ function Avatars.mount(gui: GuiObject, ctx)
 		end
 		rebuildPreview()
 		local nCustom, nTools = #Rig.customAccessories(Rig.target), #Rig.tools(Rig.target)
+		if whole then
+			nCustom, nTools = 0, 0 -- the full copy has them all
+			UI.label(modal.body, {
+				text = "표준 R6/R15 리그가 아니라서 모델을 통째로 저장해요 (몸, 파츠, 툴, 스크립트 포함)",
+				textSize = 11,
+				color = "partial",
+				wrap = true,
+				autoY = true,
+				order = 5,
+			})
+		end
 		if nCustom > 0 then
 			UI.checkbox(modal.body, { label = ("커스텀 액세서리 포함 (%d)"):format(nCustom), value = true, order = 5, onChange = function(v)
 				includeCustom = v
@@ -890,7 +944,14 @@ function Avatars.mount(gui: GuiObject, ctx)
 			onClick = function()
 				modal.close()
 				local extras = {}
-				if includeCustom then
+				if whole then
+					-- full copy + the usual extras (so "apply to target rig" still gets them)
+					extras = Rig.captureExtras(Rig.target, true)
+					local body = Rig.captureBody(Rig.target :: Model)
+					if body then
+						table.insert(extras, body)
+					end
+				elseif includeCustom then
 					extras = Rig.captureExtras(Rig.target, includeTools)
 				elseif includeTools then
 					for _, t in Rig.tools(Rig.target) do
@@ -899,7 +960,7 @@ function Avatars.mount(gui: GuiObject, ctx)
 						table.insert(extras, c)
 					end
 				end
-				saveTo(where, if nameBox.Text ~= "" then nameBox.Text else "아바타", Rig.serialize(desc), pv.getView(), Rig.packExtras(extras), Rig.rigType())
+				saveTo(where, if nameBox.Text ~= "" then nameBox.Text else "아바타", Rig.serialize(desc), pv.getView(), Rig.packExtras(extras), if whole then "Custom" else Rig.rigType())
 			end,
 		})
 		task.defer(function()
@@ -974,11 +1035,18 @@ function Avatars.mount(gui: GuiObject, ctx)
 		table.insert(savedCards, { cell = cell, name = name })
 	end
 
-	-- rigType: "R6" | "R15" | nil (saved before rig types were recorded)
+	-- rigType: "R6" | "R15" | "Custom" (whole model) | nil (saved before rig types were recorded)
 	local function commonMenu(name, getDesc, getExtras, rigType: string?)
 		local function spawnRig(forceType: string?)
 			task.spawn(function()
 				local model
+				local list = Rig.unpackExtras(getExtras())
+				local body = Rig.bodyOf(list)
+				if body and not forceType then
+					-- whole-model save: the copy itself, nothing to re-attach
+					Rig.spawnBody(body, name)
+					return
+				end
 				if forceType then
 					local err
 					model, err = Rig.newRig(forceType, getDesc(), name)
@@ -989,7 +1057,7 @@ function Avatars.mount(gui: GuiObject, ctx)
 					model = ctx.newRig(root, getDesc(), name) -- unknown type: ask / settings default
 				end
 				if model then
-					Rig.applyExtras(model, Rig.unpackExtras(getExtras()), true)
+					Rig.applyExtras(model, list, true)
 				end
 			end)
 		end
@@ -1011,16 +1079,17 @@ function Avatars.mount(gui: GuiObject, ctx)
 				spawnRig(rigType)
 			end },
 			{ "two-stacked-squares", "공유 코드 복사", function()
-				showCode(name, Rig.serialize(getDesc()), getExtras())
+				showCode(name, Rig.serialize(getDesc()), getExtras(), rigType)
 			end },
 			{ "arrow-up-from-line", "파일로 저장 (.avatar.rbxm)", function()
-				task.spawn(exportFile, name, Rig.serialize(getDesc()), getExtras())
+				task.spawn(exportFile, name, Rig.serialize(getDesc()), getExtras(), rigType)
 			end },
 		}
-		-- the other rig types, only when they differ from the saved one
+		-- the other rig types, only when they differ from the saved one (a whole
+		-- model isn't an R6/R15 body, so none there)
 		local at = 3
 		for _, t in { "R15", "R6" } do
-			if rigType ~= t then
+			if rigType ~= t and rigType ~= "Custom" then
 				table.insert(menu, at, { "person-standing", ("%s로 새 리그"):format(t), function()
 					spawnRig(t)
 				end })
@@ -1057,7 +1126,7 @@ function Avatars.mount(gui: GuiObject, ctx)
 				Store.removeOutfit(i)
 				renderSaved()
 			end, "error" })
-			avatarCard(pcGrid.grid, i, o.name, os.date("%Y-%m-%d", o.created or 0) .. (if o.extras then " · 커스텀 포함" else ""), function()
+			avatarCard(pcGrid.grid, i, o.name, os.date("%Y-%m-%d", o.created or 0) .. (if o.rigType == "Custom" then " · 통째 저장" elseif o.extras then " · 커스텀 포함" else ""), function()
 				return Rig.deserialize(o.data)
 			end, menu, queue, o.view, getExtras)
 		end
@@ -1082,7 +1151,7 @@ function Avatars.mount(gui: GuiObject, ctx)
 				return if f then Rig.packExtras(f:GetChildren()) else nil
 			end
 			local placeRigType = d:GetAttribute("AS_RigType")
-			local menu = commonMenu(d.Name, getDesc, getExtras, if placeRigType == "R6" or placeRigType == "R15" then placeRigType else nil)
+			local menu = commonMenu(d.Name, getDesc, getExtras, if placeRigType == "R6" or placeRigType == "R15" or placeRigType == "Custom" then placeRigType else nil)
 			table.insert(menu, { "floppy-disk", "PC에도 저장", function()
 				saveTo("pc", d.Name, Rig.serialize(d), nil, getExtras(), placeRigType)
 			end })
@@ -1091,7 +1160,7 @@ function Avatars.mount(gui: GuiObject, ctx)
 				renderSaved()
 			end, "error" })
 			local yaw = d:GetAttribute("AS_ViewYaw")
-			avatarCard(placeGrid.grid, i, d.Name, "플레이스" .. (if d:FindFirstChild("AS_Extras") then " · 커스텀 포함" else ""), getDesc, menu, queue, if yaw then { yaw = yaw, pitch = d:GetAttribute("AS_ViewPitch"), zoom = d:GetAttribute("AS_ViewZoom") } else nil, getExtras)
+			avatarCard(placeGrid.grid, i, d.Name, "플레이스" .. (if placeRigType == "Custom" then " · 통째 저장" elseif d:FindFirstChild("AS_Extras") then " · 커스텀 포함" else ""), getDesc, menu, queue, if yaw then { yaw = yaw, pitch = d:GetAttribute("AS_ViewPitch"), zoom = d:GetAttribute("AS_ViewZoom") } else nil, getExtras)
 		end
 		plusCard(placeGrid.grid, 100000, "place")
 		applySavedFilter()

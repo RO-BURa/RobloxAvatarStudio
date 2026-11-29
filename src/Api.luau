@@ -138,6 +138,15 @@ function Api.create(ctx)
 			end
 		end
 		local label = (if wear then "Wear " else "Take off ") .. item.Id
+		if item.ItemType ~= "Bundle" and item.AssetType == "Gear" then
+			-- gear is a Tool in the rig, not part of the description
+			useRig(opts.rig)
+			local ok, err = Rig.setGearAll(item.Id, wear)
+			if not ok then
+				return false, err
+			end
+			return true, plainItem(item)
+		end
 		if opts.rig then
 			useRig(opts.rig)
 			local ok, err = Rig.edit(label, mutate)
@@ -172,7 +181,7 @@ function Api.create(ctx)
 		if not isRig(model) then
 			error("no rig", 0)
 		end
-		return true, Rig.wearing(Rig.descriptionOf(model))
+		return true, Rig.wearing(Rig.descriptionOf(model), model)
 	end)
 
 	api.getDescription = wrap(function(rig)
@@ -302,15 +311,22 @@ function Api.create(ctx)
 		if opts.where == "place" then
 			local saved = Rig.saveToPlace(name, desc)
 			if saved then
-				local humanoid = model:FindFirstChildOfClass("Humanoid")
-				saved:SetAttribute("AS_RigType", if humanoid and humanoid.RigType == Enum.HumanoidRigType.R6 then "R6" else "R15")
+				saved:SetAttribute("AS_RigType", Rig.saveTypeOf(model))
+				local list = Rig.captureForSave(model, opts.includeCustom ~= false)
+				if #list > 0 then
+					local folder = Instance.new("Folder")
+					folder.Name = "AS_Extras"
+					for _, inst in list do
+						inst.Parent = folder
+					end
+					folder.Parent = saved
+				end
 			end
 			return saved ~= nil, if saved then name else "couldn't find / create the place folder"
 		end
-		local extras = if opts.includeCustom ~= false then Rig.packExtras(Rig.captureExtras(model, true)) else nil
-		local humanoid = model:FindFirstChildOfClass("Humanoid")
-		local rigType = if humanoid and humanoid.RigType == Enum.HumanoidRigType.R6 then "R6" else "R15"
-		Store.addOutfit(name, Rig.serialize(desc), nil, extras, rigType)
+		-- non-standard rigs are saved whole (see Rig.captureForSave)
+		local extras = Rig.packExtras(Rig.captureForSave(model, opts.includeCustom ~= false))
+		Store.addOutfit(name, Rig.serialize(desc), nil, extras, Rig.saveTypeOf(model))
 		return true, name
 	end)
 
@@ -380,11 +396,12 @@ function Api.create(ctx)
 			error("no rig", 0)
 		end
 		local desc = Rig.descriptionOf(model)
-		local extras = Rig.packExtras(Rig.captureExtras(model, true))
-		return true, Avatars.toCode(name or model.Name, Rig.serialize(desc), extras)
+		local extras = Rig.packExtras(Rig.captureForSave(model, true))
+		return true, Avatars.toCode(name or model.Name, Rig.serialize(desc), extras, Rig.saveTypeOf(model))
 	end)
 
-	-- returns { description, name }; opts.apply (default true), opts.rig
+	-- returns { description, name }; opts.apply (default true), opts.rig,
+	-- opts.keepScripts (default false: scripts in a code's custom items are removed)
 	api.importCode = wrap(function(code, opts)
 		opts = opts or {}
 		local got, err = Avatars.fromCode(tostring(code))
@@ -399,7 +416,11 @@ function Api.create(ctx)
 				return false, applyErr
 			end
 			if got.extras then
-				Rig.applyExtras(model, Rig.unpackExtras(got.extras), true)
+				local list = Rig.unpackExtras(got.extras)
+				if opts.keepScripts ~= true then
+					list = Rig.stripScripts(list)
+				end
+				Rig.applyExtras(model, list, true)
 			end
 		end
 		return true, { description = desc, name = got.name }

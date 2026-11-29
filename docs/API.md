@@ -44,9 +44,9 @@ print(select(2, api.shareCode()))                  -- AVS1:... code
 
 | Call | Returns |
 |---|---|
-| `wear(id, opts?)` | the item `{id, itemType, name, assetType, bundleType, price, offSale, creatorName}`. `opts`: `rig`, `kind` (`"Asset"` or `"Bundle"`) |
+| `wear(id, opts?)` | the item `{id, itemType, name, assetType, bundleType, price, offSale, creatorName}`. `opts`: `rig`, `kind` (`"Asset"` or `"Bundle"`). Gear goes in the rig as a Tool (one at a time) |
 | `takeOff(id, opts?)` | same as `wear` |
-| `wearing(rig?)` | `{ {id, assetType}, ... }` |
+| `wearing(rig?)` | `{ {id, assetType}, ... }` (gear included, `assetType = "Gear"`) |
 | `getDescription(rig?)` | a copy of the rig's HumanoidDescription |
 | `applyDescription(desc, rig?)` | the rig. Custom accessories and tools stay |
 | `loadAvatar(kind, value, opts?)` | `{description, name}`. `kind`: `"User"` (username, `@name` or user id), `"Outfit"` (outfit id) or `"Bundle"` (bundle id). `opts`: `apply` (also put it on the rig), `rig` |
@@ -86,16 +86,16 @@ for _, item in hats do print(item.id, item.name, item.price) end
 
 | Call | Returns |
 |---|---|
-| `saveOutfit(name, opts?)` | the name. `opts`: `where` (`"pc"` default, or `"place"`), `rig`, `includeCustom` (default `true`: custom accessories and tools) |
-| `listOutfits(where?)` | `{ {name, rigType?, id?, created?} }` (`rigType` is `"R6"` / `"R15"` when known; `id` and `created` for `"pc"`) |
+| `saveOutfit(name, opts?)` | the name. `opts`: `where` (`"pc"` default, or `"place"`), `rig`, `includeCustom` (default `true`: custom accessories and tools). A rig that isn't a standard R6/R15 body is saved as a whole model |
+| `listOutfits(where?)` | `{ {name, rigType?, id?, created?} }` (`rigType` is `"R6"`, `"R15"` or `"Custom"` (whole model) when known; `id` and `created` for `"pc"`) |
 | `applyOutfit(nameOrId, opts?)` | the rig. `opts`: `where`, `rig` |
 
 ## Share codes
 
 | Call | Returns |
 |---|---|
-| `shareCode(rig?, name?)` | an `AVS1:...` code with custom accessories and tools |
-| `importCode(code, opts?)` | `{description, name}`. `opts`: `apply` (default `true`), `rig` |
+| `shareCode(rig?, name?)` | an `AVS1:...` code with custom accessories and tools (and the whole model for a non-standard rig) |
+| `importCode(code, opts?)` | `{description, name}`. `opts`: `apply` (default `true`), `rig`, `keepScripts` (default `false`: scripts inside the code's custom items are removed) |
 
 ## UI
 

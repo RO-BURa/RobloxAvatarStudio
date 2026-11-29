@@ -109,7 +109,7 @@ function QuickBar.mount(host, ctx)
 		UI.label(pop.panel, { text = "착용 아이템 가격", weight = "Bold", textSize = 14, order = 1 })
 		local loading = UI.label(pop.panel, { text = "가격 불러오는 중...", textSize = 12, color = "text3", order = 2 })
 		task.spawn(function()
-			local worn = Rig.wearing(desc)
+			local worn = Rig.wearing(desc, Rig.target)
 			local ids = {}
 			for _, w in worn do
 				table.insert(ids, w.id)

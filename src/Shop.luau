@@ -151,6 +151,18 @@ function Shop.mount(gui: GuiObject, ctx)
 		end
 		task.spawn(function()
 			local ok, res
+			if item.ItemType ~= "Bundle" and item.AssetType == "Gear" then
+				-- gear is a Tool in the rig, not part of the description
+				local want = if forceOff then false elseif #Rig.allTargets() > 1 then itemState(item) ~= "all" else nil
+				local n
+				ok, res, n = Rig.setGearAll(item.Id, want)
+				if ok then
+					status.set((if res then "입음 · " else "벗음 · ") .. item.Name .. (if n > 1 then (" (리그 %d개)"):format(n) else ""), "ok", 3)
+				else
+					status.set(tostring(res), "error", 6)
+				end
+				return
+			end
 			if #Rig.allTargets() > 1 then
 				-- several rigs: partly worn -> put it on all of them; worn by all -> take it off all
 				local want = not forceOff and itemState(item) ~= "all"
@@ -342,6 +354,9 @@ function Shop.mount(gui: GuiObject, ctx)
 			if d then
 				table.insert(targetDescs, d)
 				for id in Rig.equippedSet(d) do
+					counts[id] = (counts[id] or 0) + 1
+				end
+				for id in Rig.gearOf(m) do
 					counts[id] = (counts[id] or 0) + 1
 				end
 			end
@@ -763,7 +778,7 @@ function Shop.mount(gui: GuiObject, ctx)
 				setEmpty("대상 리그가 없음 — 뷰포트에서 리그를 선택하세요")
 				return
 			end
-			local worn = Rig.wearing(Rig.currentDescription())
+			local worn = Rig.wearing(Rig.currentDescription(), Rig.target)
 			if #worn == 0 then
 				countLabel.Text = ""
 				setEmpty("입고 있는 아이템이 없음")
