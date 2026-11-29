@@ -92,6 +92,37 @@ Catalog.CATEGORIES = {
 	{ id = "emotes", label = "감정표현", icon = "person-jumping", assets = { "EmoteAnimation" } },
 }
 
+-- A category's own search ("All" chip) covers every sub-category: its asset /
+-- bundle types are the union of the subs', and if any sub needs off-sale items
+-- (single body parts) or a default sort, the category does too.
+for _, cat in Catalog.CATEGORIES do
+	if cat.subs then
+		local assets, bundles, seenA, seenB = {}, {}, {}, {}
+		for _, s in cat.subs do
+			for _, a in s.assets or {} do
+				if not seenA[a] then
+					seenA[a] = true
+					table.insert(assets, a)
+				end
+			end
+			for _, b in s.bundles or {} do
+				if not seenB[b] then
+					seenB[b] = true
+					table.insert(bundles, b)
+				end
+			end
+			if s.offsale then
+				cat.offsale = true
+			end
+			if s.defaultSort and not cat.defaultSort then
+				cat.defaultSort = s.defaultSort
+			end
+		end
+		cat.assets = if #assets > 0 then assets else nil
+		cat.bundles = if #bundles > 0 then bundles else nil
+	end
+end
+
 Catalog.HOME_SECTIONS = {
 	{ id = "popular", title = "인기 아이템", sort = "MostFavorited" },
 	{ id = "best", title = "많이 팔린 아이템", sort = "Bestselling" },
