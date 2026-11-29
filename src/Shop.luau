@@ -1008,6 +1008,64 @@ function Shop.mount(gui: GuiObject, ctx)
 			tooltip = "내 아바타로 보기 (끄면 회색 더미)",
 		})
 		toggleMe.inst.ZIndex = 5
+		-- animation packs / single pack animations: the 3D preview loops the
+		-- animation; for a pack, chips pick the slot (idle, walk, ...)
+		local animated = Anim.isPack(item) or Anim.isPackAnim(item)
+		local slotRow = UI.frame(hero, {
+			Size = UDim2.new(1, -56, 0, 26),
+			Position = UDim2.new(0, 8, 1, -8),
+			AnchorPoint = Vector2.new(0, 1),
+			Visible = false,
+		})
+		slotRow.ZIndex = 5
+		UI.list(slotRow, 4, true).Wraps = true
+		local previewSlot = "idle"
+		local function startPreviewAnim()
+			if not animated then
+				return
+			end
+			task.spawn(function()
+				if Anim.isPackAnim(item) then
+					local anim = Anim.emoteAnimation(item.Id)
+					if my == viewToken then
+						preview.playAnimation(anim)
+					end
+					return
+				end
+				local ok, anims = pcall(Anim.packAnimations, item.Id)
+				if my ~= viewToken or not ok then
+					return
+				end
+				UI.clear(slotRow)
+				local chips = {}
+				local function pick(slot)
+					previewSlot = slot
+					for s, c in chips do
+						c.setSelected(s == slot)
+					end
+					preview.playAnimation(anims[slot])
+				end
+				for i, slot in Anim.PACK_SLOTS do
+					if anims[slot[1]] then
+						local chip = UI.button(slotRow, {
+							text = slot[2],
+							kind = "chip",
+							autoX = true,
+							size = UDim2.new(0, 0, 0, 24),
+							textSize = 11,
+							order = i,
+							onClick = function()
+								pick(slot[1])
+							end,
+						})
+						chip.inst.ZIndex = 6
+						chips[slot[1]] = chip
+					end
+				end
+				slotRow.Visible = preview.inst.Visible
+				pick(if anims[previewSlot] then previewSlot else next(anims))
+			end)
+		end
 		local builtFor = nil
 		local function build()
 			local who = if Store.pref("previewAvatar") == "me" then "내 아바타" else "회색 더미"
@@ -1029,6 +1087,7 @@ function Shop.mount(gui: GuiObject, ctx)
 				end
 				if ok then
 					preview.setModel(model, true)
+					startPreviewAnim()
 					loadingLabel.Text = who .. " · 드래그 회전 · 휠 확대"
 				else
 					loadingLabel.Text = "미리보기 실패: " .. tostring(model)
@@ -1043,6 +1102,7 @@ function Shop.mount(gui: GuiObject, ctx)
 			loadingLabel.Visible = on
 			toggle3D.setSelected(on)
 			toggleMe.inst.Visible = on
+			slotRow.Visible = on and #slotRow:GetChildren() > 1
 			toggleMe.setSelected(Store.pref("previewAvatar") == "me")
 			if on then
 				build()

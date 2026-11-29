@@ -94,9 +94,61 @@ function Preview.new(parent: Instance, opts)
 
 	local obj = { inst = vp, input = input }
 	local shadow: BasePart? = nil
+	-- models live in a WorldModel so they can be animated (obj.playAnimation)
+	local world = Instance.new("WorldModel")
+	world.Parent = vp
+	local animConn: RBXScriptConnection? = nil
+	local animTrack: AnimationTrack? = nil
+
+	local function stopAnimation()
+		if animConn then
+			animConn:Disconnect()
+			animConn = nil
+		end
+		local track = animTrack
+		animTrack = nil
+		if track then
+			pcall(function()
+				track:Stop(0)
+				track:Destroy()
+			end)
+		end
+	end
+
+	-- Loop an animation on the previewed model (nil stops). Stepped by hand, so
+	-- it plays in edit mode too; paused while the preview is hidden.
+	function obj.playAnimation(anim: Animation?)
+		stopAnimation()
+		local humanoid = model and model:FindFirstChildOfClass("Humanoid")
+		if not anim or not humanoid then
+			return false
+		end
+		local animator = humanoid:FindFirstChildOfClass("Animator") or Instance.new("Animator")
+		animator.Parent = humanoid
+		local ok, track = pcall(animator.LoadAnimation, animator, anim)
+		if not ok then
+			return false
+		end
+		track.Looped = true
+		track:Play(0)
+		animTrack = track
+		animConn = game:GetService("RunService").Heartbeat:Connect(function(dt)
+			if not vp:IsDescendantOf(game) then
+				stopAnimation()
+				return
+			end
+			if vp.Visible then
+				if not pcall(animator.StepAnimations, animator, dt) then
+					stopAnimation()
+				end
+			end
+		end)
+		return true
+	end
 
 	-- Takes ownership of `m` (pass a clone). nil clears.
 	function obj.setModel(m: Model?, keepView: boolean?)
+		stopAnimation()
 		if model then
 			model:Destroy()
 		end
@@ -116,7 +168,7 @@ function Preview.new(parent: Instance, opts)
 		m:PivotTo(CFrame.Angles(0, math.pi, 0))
 		local cf, s = m:GetBoundingBox()
 		center, size = cf.Position, s
-		m.Parent = vp
+		m.Parent = world
 		-- contact shadow: a flat invisible part with a soft dark decal on top
 		local bottom = Util.bodyBottom(m) or (cf.Position.Y - s.Y / 2)
 		local w = math.max(s.X, s.Z) * 0.85
