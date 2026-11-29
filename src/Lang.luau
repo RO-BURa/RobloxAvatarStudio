@@ -496,6 +496,12 @@ local EN: { [string]: string } = {
 	["번들 · 입은 파츠 %d개 포함"] = "Bundle · includes %d worn parts",
 	["번들로"] = "in bundle",
 	["살 수 없는 %d개 제외 (판매 중지, 파는 번들 없음)"] = "%d not buyable, excluded (off sale, no bundle on sale)",
+	["--[[ 착용 아이템 구매 링크. 링크가 있는 줄을 골라 복사해서 브라우저에 붙여넣기. 탭을 닫으면 지워집니다. ]]"] = "--[[ Buy links for worn items. Copy a line with a link and paste it into your browser. This script is deleted when you close the tab. ]]",
+	["-- 번들"] = "-- Bundles",
+	["-- 판매 중"] = "-- On sale",
+	["-- 번들 전용 (판매 중인 번들 없음)"] = "-- Bundle only (no bundle on sale)",
+	["-- 판매 중지"] = "-- Off sale",
+	["-- 가격 확인 실패 (잠시 후 다시)"] = "-- Price unknown (try again shortly)",
 }
 
 -- word-order changes that plain fragment replacement can't express

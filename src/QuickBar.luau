@@ -274,29 +274,45 @@ function QuickBar.mount(host, ctx)
 				order = 5,
 				onClick = function()
 					pop.close()
+					-- written into a script (not UI), so translate here; one section per kind
+					local function price(item)
+						return Lang.t(Catalog.priceText(item))
+					end
 					local lines = {
-						Lang.t("--[[ 착용 아이템 구매 링크: Ctrl+A, Ctrl+C로 복사해서 브라우저에 붙여넣기. 탭을 닫으면 지워집니다. ]]"),
+						Lang.t("--[[ 착용 아이템 구매 링크. 링크가 있는 줄을 골라 복사해서 브라우저에 붙여넣기. 탭을 닫으면 지워집니다. ]]"),
 						"--[==[",
-						("R$ %d (%d)"):format(total, forSale),
-						"",
+						("R$ %d"):format(total),
 					}
+					local function section(title: string, entries)
+						if #entries == 0 then
+							return
+						end
+						table.insert(lines, "")
+						table.insert(lines, Lang.t(title))
+						for _, e in entries do
+							table.insert(lines, e)
+						end
+					end
+					local bundles, buy, offSale, bundleOnly, unknownItems = {}, {}, {}, {}, {}
 					for _, b in bundleRows do
-						table.insert(lines, ("https://www.roblox.com/bundles/%d   %s  (%s)"):format(b.Id, b.Name, Catalog.priceText(b)))
+						table.insert(bundles, ("https://www.roblox.com/bundles/%d   %s  (%s)"):format(b.Id, b.Name, price(b)))
 					end
 					for _, item in rows do
-						if not item.OffSale and not item.Unknown then
-							table.insert(lines, ("https://www.roblox.com/catalog/%d   %s  (%s)"):format(item.Id, item.Name, Catalog.priceText(item)))
+						local url = ("https://www.roblox.com/catalog/%d   %s"):format(item.Id, item.Name)
+						if item.Unknown then
+							table.insert(unknownItems, url)
+						elseif not item.OffSale then
+							table.insert(buy, ("%s  (%s)"):format(url, price(item)))
+						elseif not item.InBundle then
+							-- body parts etc. are "bundle only"; the rest is just off sale
+							table.insert(if Catalog.priceText(item) == "번들 전용" then bundleOnly else offSale, url)
 						end
 					end
-					if skipped + unknown > 0 then -- (items covered by a bundle above aren't repeated)
-						table.insert(lines, "")
-						table.insert(lines, Lang.t("-- 판매 중지 / 번들 전용 / 가격 확인 실패"))
-						for _, item in rows do
-							if (item.OffSale and not item.InBundle) or item.Unknown then
-								table.insert(lines, ("https://www.roblox.com/catalog/%d   %s"):format(item.Id, item.Name))
-							end
-						end
-					end
+					section("-- 번들", bundles)
+					section("-- 판매 중", buy)
+					section("-- 번들 전용 (판매 중인 번들 없음)", bundleOnly)
+					section("-- 판매 중지", offSale)
+					section("-- 가격 확인 실패 (잠시 후 다시)", unknownItems)
 					table.insert(lines, "]==]")
 					ctx.openTempScript("AvatarStudio_BuyLinks", table.concat(lines, "\n") .. "\n")
 				end,
