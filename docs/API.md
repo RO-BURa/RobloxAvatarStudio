@@ -108,7 +108,7 @@ for _, item in hats do print(item.id, item.name, item.price) end
 
 - Calls that reach Roblox web services (catalog, avatars, bundles) yield. They retry
   briefly on rate limits (HTTP 429) and then return `false, "HTTP 429 ..."`.
-- Avatar Studio sets the `_G` entry when it starts and removes it when it unloads or
-  the setting is turned off. Reading it from other plugins and the command bar depends
-  on Studio sharing `_G` with them (not confirmed yet).
+- `_G` is shared by the plugins running in Studio, so other plugins and AI tools (e.g.
+  the Studio MCP) can call it. Avatar Studio sets the entry when it starts and removes
+  it when it unloads or the setting is turned off.
 - Not affiliated with Roblox Corporation.
