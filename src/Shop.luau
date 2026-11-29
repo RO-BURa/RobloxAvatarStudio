@@ -1906,34 +1906,85 @@ function Shop.mount(gui: GuiObject, ctx)
 	---------------------------------------------------------------------------
 	local builders = { home = buildHome, results = buildResults, list = buildResults, item = buildItem, settings = buildSettings }
 
-	local function render(view)
-		viewToken += 1
-		local my = viewToken
-		if viewFrame then
-			viewFrame:Destroy()
-		end
+	-- Pages you leave are kept (hidden) so going back returns to the same scroll
+	-- position and loaded results; only the last KEEP_FRAMES stay alive, older
+	-- history entries are rebuilt. Each page gets a unique token: async work of a
+	-- page only applies while its token is the current one.
+	local KEEP_FRAMES = 5
+	local nextToken = 0
+
+	local function build(view)
+		nextToken += 1
+		viewToken = nextToken
 		currentView = view
 		viewFrame = UI.frame(body)
-		builders[view.kind](view, viewFrame, my)
+		builders[view.kind](view, viewFrame, viewToken)
+	end
+
+	local function dropCurrent()
+		if viewFrame then
+			viewFrame:Destroy()
+			viewFrame = nil
+		end
+	end
+
+	local function render(view)
+		dropCurrent()
+		build(view)
 	end
 
 	function navigate(view, replace: boolean?)
-		if currentView and not replace then
-			table.insert(history, currentView)
-			if #history > 30 then
-				table.remove(history, 1)
+		if currentView and viewFrame and not replace then
+			viewFrame.Visible = false
+			table.insert(history, { view = currentView, frame = viewFrame, token = viewToken })
+			local alive = 0
+			for i = #history, 1, -1 do
+				local h = history[i]
+				if h.frame then
+					alive += 1
+					if alive > KEEP_FRAMES then
+						h.frame:Destroy()
+						h.frame = nil
+					end
+				end
 			end
+			if #history > 30 then
+				local old = table.remove(history, 1)
+				if old.frame then
+					old.frame:Destroy()
+				end
+			end
+			viewFrame = nil
+			build(view)
+		else
+			render(view)
 		end
-		render(view)
 	end
 
 	function goHome()
+		for _, h in history do
+			if h.frame then
+				h.frame:Destroy()
+			end
+		end
 		table.clear(history)
 		render({ kind = "home" })
 	end
 
 	function Shop.back()
-		render(table.remove(history) or { kind = "home" })
+		local h = table.remove(history)
+		if not h then
+			render({ kind = "home" })
+			return
+		end
+		dropCurrent()
+		if h.frame and h.frame.Parent then
+			-- the page as it was: same scroll position, same loaded results
+			currentView, viewFrame, viewToken = h.view, h.frame, h.token
+			viewFrame.Visible = true
+		else
+			build(h.view)
+		end
 	end
 
 	function openItem(item)
