@@ -1,0 +1,333 @@
+local Util = {}
+
+-------------------------------------------------------------------------------
+-- Signal (pure Lua so tables pass by reference)
+-------------------------------------------------------------------------------
+export type Connection = { Disconnect: (self: Connection) -> () }
+
+function Util.Signal()
+	local handlers = {}
+	local signal = {}
+	function signal:Connect(fn)
+		local h = { fn = fn }
+		table.insert(handlers, h)
+		return {
+			Disconnect = function()
+				local i = table.find(handlers, h)
+				if i then
+					table.remove(handlers, i)
+				end
+			end,
+		}
+	end
+	function signal:Fire(...)
+		for _, h in table.clone(handlers) do
+			task.spawn(h.fn, ...)
+		end
+	end
+	return signal
+end
+
+-------------------------------------------------------------------------------
+-- Input parsing
+-------------------------------------------------------------------------------
+function Util.parseTokens(text: string): { string }
+	local tokens, seen = {}, {}
+	for raw in string.gmatch(text, "[^,%s]+") do
+		local token = raw
+		if string.find(raw, "roblox%.com") then
+			token = string.match(raw, "/(%d+)") or raw
+		end
+		local key = string.lower(token)
+		if not seen[key] then
+			seen[key] = true
+			table.insert(tokens, token)
+		end
+	end
+	return tokens
+end
+
+function Util.formatNumber(n: number): string
+	if n >= 1e6 then
+		return string.format("%.1fM", n / 1e6)
+	elseif n >= 1e3 then
+		return string.format("%.1fK", n / 1e3)
+	end
+	return tostring(n)
+end
+
+-------------------------------------------------------------------------------
+-- Placement
+-------------------------------------------------------------------------------
+
+-- Lowest point of the body (ignores accessories and the root part).
+-- Descendants that belong to this rig itself: skips anything inside another rig
+-- nested in it (an NPC/pet model parented under the character, etc.).
+function Util.ownDescendants(model: Model): { Instance }
+	local out = {}
+	local function walk(parent: Instance)
+		for _, c in parent:GetChildren() do
+			if c:IsA("Model") and c:FindFirstChildOfClass("Humanoid") then
+				continue -- a rig of its own
+			end
+			table.insert(out, c)
+			walk(c)
+		end
+	end
+	walk(model)
+	return out
+end
+
+-- Rigs parented somewhere inside this rig (top-most ones).
+function Util.nestedRigs(model: Model): { Model }
+	local out = {}
+	local function walk(parent: Instance)
+		for _, c in parent:GetChildren() do
+			if c:IsA("Model") and c:FindFirstChildOfClass("Humanoid") then
+				table.insert(out, c)
+			else
+				walk(c)
+			end
+		end
+	end
+	walk(model)
+	return out
+end
+
+function Util.bodyBottom(model: Model): number?
+	local bottom = math.huge
+	for _, p in Util.ownDescendants(model) do
+		if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" and not p:FindFirstAncestorOfClass("Accessory") then
+			local cf, s = p.CFrame, p.Size
+			local halfY = (math.abs(cf.RightVector.Y) * s.X + math.abs(cf.UpVector.Y) * s.Y + math.abs(cf.LookVector.Y) * s.Z) / 2
+			bottom = math.min(bottom, cf.Position.Y - halfY)
+		end
+	end
+	return if bottom == math.huge then nil else bottom
+end
+
+function Util.setBottom(model: Model, y: number)
+	local bottom = Util.bodyBottom(model)
+	if bottom then
+		model:PivotTo(model:GetPivot() + Vector3.new(0, y - bottom, 0))
+	end
+end
+
+local function humanoidModelOf(inst: Instance): Model?
+	local model = inst:FindFirstAncestorOfClass("Model")
+	while model and not model:FindFirstChildOfClass("Humanoid") do
+		model = model:FindFirstAncestorOfClass("Model")
+	end
+	return model
+end
+
+-- A ground CFrame in front of the camera, facing the camera. Skips characters.
+function Util.spotInFront(): CFrame
+	local cam = workspace.CurrentCamera
+	local camCF = cam.CFrame
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local ignore = {}
+	local hit
+	for _ = 1, 16 do
+		params.FilterDescendantsInstances = ignore
+		hit = workspace:Raycast(camCF.Position, camCF.LookVector * 500, params)
+		if not hit then
+			break
+		end
+		local model = humanoidModelOf(hit.Instance)
+		if not model and hit.Instance.Transparency < 1 then
+			break
+		end
+		table.insert(ignore, model or hit.Instance)
+		hit = nil
+	end
+	local pos = if hit then hit.Position else camCF.Position + camCF.LookVector * 15
+	local toCam = Vector3.new(camCF.Position.X - pos.X, 0, camCF.Position.Z - pos.Z)
+	if toCam.Magnitude < 1e-3 then
+		toCam = Vector3.new(0, 0, 1)
+	end
+	return CFrame.lookAt(pos, pos + toCam.Unit)
+end
+
+-- True if another character stands within `radius` studs (XZ) of pos.
+local function occupied(pos: Vector3, radius: number, except: Model): boolean
+	for _, inst in workspace:GetDescendants() do
+		if inst:IsA("Humanoid") then
+			local m = inst.Parent
+			if m and m:IsA("Model") and m ~= except and not m:IsDescendantOf(except) then
+				local p = m:GetPivot().Position
+				if Vector2.new(p.X - pos.X, p.Z - pos.Z).Magnitude < radius then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+-- Place in front of the camera; slide sideways (right, left, right…) until the spot is free.
+function Util.placeInFront(model: Model)
+	local base = Util.spotInFront()
+	local cf = base
+	for i = 0, 12 do
+		local step = math.ceil(i / 2) * 4.5 * (if i % 2 == 1 then 1 else -1)
+		cf = base * CFrame.new(step, 0, 0)
+		if not occupied(cf.Position, 3.5, model) then
+			break
+		end
+	end
+	model:PivotTo(cf)
+	Util.setBottom(model, cf.Position.Y)
+end
+
+-- Point the Studio camera at a model's front.
+function Util.focusCamera(model: Model)
+	local cam = workspace.CurrentCamera
+	local cf, size = model:GetBoundingBox()
+	local look = model:GetPivot().LookVector
+	local dist = math.max(size.Y, size.X) * 1.6 + 4
+	local eye = cf.Position + Vector3.new(look.X, 0, look.Z).Unit * dist + Vector3.new(0, size.Y * 0.15, 0)
+	cam.CFrame = CFrame.lookAt(eye, cf.Position)
+	cam.Focus = CFrame.new(cf.Position)
+end
+
+function Util.unlock(model: Model)
+	for _, d in Util.ownDescendants(model) do
+		if d:IsA("BasePart") then
+			d.Locked = false
+		end
+	end
+end
+
+-------------------------------------------------------------------------------
+-- Base64 (share codes survive XML / text files untouched)
+-------------------------------------------------------------------------------
+local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local B64_INDEX = {}
+for i = 1, #B64 do
+	B64_INDEX[string.byte(B64, i)] = i - 1
+end
+
+function Util.base64Encode(s: string): string
+	local out = {}
+	for i = 1, #s, 3 do
+		local a, b, c = string.byte(s, i, i + 2)
+		local n = a * 65536 + (b or 0) * 256 + (c or 0)
+		local c1 = bit32.extract(n, 18, 6)
+		local c2 = bit32.extract(n, 12, 6)
+		local c3 = bit32.extract(n, 6, 6)
+		local c4 = bit32.extract(n, 0, 6)
+		table.insert(out, string.sub(B64, c1 + 1, c1 + 1) .. string.sub(B64, c2 + 1, c2 + 1)
+			.. (if b then string.sub(B64, c3 + 1, c3 + 1) else "=")
+			.. (if c then string.sub(B64, c4 + 1, c4 + 1) else "="))
+	end
+	return table.concat(out)
+end
+
+function Util.base64Decode(s: string): string?
+	s = string.gsub(s, "[^%w%+/=]", "")
+	local out = {}
+	for i = 1, #s, 4 do
+		local chunk = string.sub(s, i, i + 3)
+		if #chunk < 4 then
+			break
+		end
+		local n, pad = 0, 0
+		for j = 1, 4 do
+			local ch = string.byte(chunk, j)
+			local v = B64_INDEX[ch]
+			if ch == 61 then -- '='
+				v = 0
+				pad += 1
+			elseif v == nil then
+				return nil
+			end
+			n = n * 64 + v
+		end
+		local bytes = string.char(bit32.extract(n, 16, 8), bit32.extract(n, 8, 8), bit32.extract(n, 0, 8))
+		table.insert(out, string.sub(bytes, 1, 3 - pad))
+	end
+	return table.concat(out)
+end
+
+-------------------------------------------------------------------------------
+-- LZ4 block decoder (Roblox binary .rbxm chunks are LZ4 compressed)
+-------------------------------------------------------------------------------
+function Util.lz4Block(src: string, pos: number, len: number, outLen: number): string
+	local out = buffer.create(outLen)
+	local op = 0
+	local i = pos
+	local stop = pos + len
+	while i < stop do
+		local token = string.byte(src, i)
+		i += 1
+		local litLen = bit32.rshift(token, 4)
+		if litLen == 15 then
+			repeat
+				local b = string.byte(src, i)
+				i += 1
+				litLen += b
+			until b ~= 255
+		end
+		if litLen > 0 then
+			buffer.writestring(out, op, string.sub(src, i, i + litLen - 1))
+			op += litLen
+			i += litLen
+		end
+		if i >= stop then
+			break
+		end
+		local offset = string.byte(src, i) + string.byte(src, i + 1) * 256
+		i += 2
+		local matchLen = bit32.band(token, 15)
+		if matchLen == 15 then
+			repeat
+				local b = string.byte(src, i)
+				i += 1
+				matchLen += b
+			until b ~= 255
+		end
+		matchLen += 4
+		local from = op - offset
+		for k = 0, matchLen - 1 do
+			buffer.writeu8(out, op + k, buffer.readu8(out, from + k))
+		end
+		op += matchLen
+	end
+	return buffer.tostring(out)
+end
+
+-- Roblox web-backed calls (catalog, bundles, avatars) get rate-limited (HTTP 429)
+-- when browsing quickly. pcall with a couple of spaced retries for those errors only.
+function Util.isRateLimit(err): boolean
+	local s = string.lower(tostring(err))
+	return s:find("429", 1, true) ~= nil
+		or s:find("too many", 1, true) ~= nil
+		or s:find("http 5", 1, true) ~= nil
+		or s:find("timed out", 1, true) ~= nil
+		or s:find("timeout", 1, true) ~= nil
+end
+
+function Util.pcallRetry(fn, ...)
+	local r
+	for attempt = 1, 3 do
+		r = table.pack(pcall(fn, ...))
+		if r[1] or not Util.isRateLimit(r[2]) or attempt == 3 then
+			break
+		end
+		task.wait(attempt * 1.5)
+	end
+	return table.unpack(r, 1, r.n)
+end
+
+-- Like pcallRetry but rethrows the final error (for code that already pcalls).
+function Util.retry(fn, ...)
+	local r = table.pack(Util.pcallRetry(fn, ...))
+	if not r[1] then
+		error(r[2], 0)
+	end
+	return table.unpack(r, 2, r.n)
+end
+
+return Util
