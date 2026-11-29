@@ -147,7 +147,10 @@ function Util.spotInFront(): CFrame
 	if toCam.Magnitude < 1e-3 then
 		toCam = Vector3.new(0, 0, 1)
 	end
-	return CFrame.lookAt(pos, pos + toCam.Unit)
+	-- snap to the nearest of the 4 compass directions, no odd angles
+	local yaw = math.atan2(toCam.X, toCam.Z)
+	yaw = math.floor(yaw / (math.pi / 2) + 0.5) * (math.pi / 2)
+	return CFrame.new(pos) * CFrame.Angles(0, yaw, 0) * CFrame.Angles(0, math.pi, 0)
 end
 
 -- True if another character stands within `radius` studs (XZ) of pos.
