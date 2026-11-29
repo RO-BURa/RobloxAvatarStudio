@@ -227,9 +227,9 @@ return function(plugin)
 	local function newId(): string
 		return (string.gsub(HttpService:GenerateGUID(false), "-", "")):sub(1, 16)
 	end
-	function Store.addOutfit(name: string, serialized, view, extras: string?)
+	function Store.addOutfit(name: string, serialized, view, extras: string?, rigType: string?)
 		local id = newId()
-		local entry = { name = name, data = serialized, created = os.time(), view = view, extras = extras }
+		local entry = { name = name, data = serialized, created = os.time(), view = view, extras = extras, rigType = rigType }
 		if setSetting(OUTFIT_PREFIX .. id, entry) then
 			local ids = readIndex() -- latest list, so another window's saves stay
 			table.insert(ids, 1, id)

@@ -288,7 +288,7 @@ function UI.button(parent: Instance, opts)
 		elseif kind == "ghost" or kind == "link" then
 			bg = Theme.c(if state.pressed then "surfacePress" else "surfaceHover")
 			bgT = if kind == "link" then 1 elseif state.hover or state.pressed then 0 else 1
-			fg = if kind == "link" then (if state.hover then Theme.c("text") else Theme.c("text2")) else Theme.c("text")
+			fg = if kind == "link" then (if state.hover then Theme.c("text") else Theme.c("text2")) else Theme.c(opts.textColor or "text")
 		else
 			bg = Theme.c(if state.pressed then "surfacePress" elseif state.hover then "surfaceHover" else "surface")
 			bgT, fg = 0, Theme.c("text")

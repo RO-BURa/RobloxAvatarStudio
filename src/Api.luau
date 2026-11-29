@@ -301,10 +301,16 @@ function Api.create(ctx)
 		end
 		if opts.where == "place" then
 			local saved = Rig.saveToPlace(name, desc)
+			if saved then
+				local humanoid = model:FindFirstChildOfClass("Humanoid")
+				saved:SetAttribute("AS_RigType", if humanoid and humanoid.RigType == Enum.HumanoidRigType.R6 then "R6" else "R15")
+			end
 			return saved ~= nil, if saved then name else "couldn't find / create the place folder"
 		end
 		local extras = if opts.includeCustom ~= false then Rig.packExtras(Rig.captureExtras(model, true)) else nil
-		Store.addOutfit(name, Rig.serialize(desc), nil, extras)
+		local humanoid = model:FindFirstChildOfClass("Humanoid")
+		local rigType = if humanoid and humanoid.RigType == Enum.HumanoidRigType.R6 then "R6" else "R15"
+		Store.addOutfit(name, Rig.serialize(desc), nil, extras, rigType)
 		return true, name
 	end)
 
@@ -313,12 +319,12 @@ function Api.create(ctx)
 		local out = {}
 		if where == "place" then
 			for _, d in Rig.placeOutfits() do
-				table.insert(out, { name = d.Name })
+				table.insert(out, { name = d.Name, rigType = d:GetAttribute("AS_RigType") })
 			end
 		else
 			Store.reloadOutfits()
 			for _, o in Store.data.outfits do
-				table.insert(out, { name = o.name, id = o.id, created = o.created })
+				table.insert(out, { name = o.name, id = o.id, created = o.created, rigType = o.rigType })
 			end
 		end
 		return true, out

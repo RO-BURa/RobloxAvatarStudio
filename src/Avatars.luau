@@ -137,7 +137,7 @@ function Avatars.mount(gui: GuiObject, ctx)
 		return nil
 	end
 
-	local function saveTo(where: string, name: string, serialized, view, extras: string?)
+	local function saveTo(where: string, name: string, serialized, view, extras: string?, rigType: string?)
 		if where == "place" then
 			local d = Rig.saveToPlace(name, Rig.deserialize(serialized))
 			if d and extras then
@@ -147,6 +147,9 @@ function Avatars.mount(gui: GuiObject, ctx)
 					inst.Parent = folder
 				end
 				folder.Parent = d
+			end
+			if d and rigType then
+				d:SetAttribute("AS_RigType", rigType)
 			end
 			if d and view then
 				d:SetAttribute("AS_ViewYaw", view.yaw)
@@ -159,7 +162,7 @@ function Avatars.mount(gui: GuiObject, ctx)
 				status.set("저장 위치를 찾지 못함: " .. Rig.placePath(), "error", 5)
 			end
 		else
-			Store.addOutfit(name, serialized, view, extras)
+			Store.addOutfit(name, serialized, view, extras, rigType)
 			status.set("PC에 저장했음: " .. name, "ok", 3)
 		end
 		renderSaved()
@@ -896,7 +899,7 @@ function Avatars.mount(gui: GuiObject, ctx)
 						table.insert(extras, c)
 					end
 				end
-				saveTo(where, if nameBox.Text ~= "" then nameBox.Text else "아바타", Rig.serialize(desc), pv.getView(), Rig.packExtras(extras))
+				saveTo(where, if nameBox.Text ~= "" then nameBox.Text else "아바타", Rig.serialize(desc), pv.getView(), Rig.packExtras(extras), Rig.rigType())
 			end,
 		})
 		task.defer(function()
@@ -953,6 +956,8 @@ function Avatars.mount(gui: GuiObject, ctx)
 						text = e[2],
 						icon = e[1],
 						kind = "ghost",
+						textColor = e[4],
+						iconColor = e[4],
 						align = Enum.HorizontalAlignment.Left,
 						size = UDim2.new(1, 0, 0, 32),
 						order = i,
@@ -969,8 +974,26 @@ function Avatars.mount(gui: GuiObject, ctx)
 		table.insert(savedCards, { cell = cell, name = name })
 	end
 
-	local function commonMenu(name, getDesc, getExtras)
-		return {
+	-- rigType: "R6" | "R15" | nil (saved before rig types were recorded)
+	local function commonMenu(name, getDesc, getExtras, rigType: string?)
+		local function spawnRig(forceType: string?)
+			task.spawn(function()
+				local model
+				if forceType then
+					local err
+					model, err = Rig.newRig(forceType, getDesc(), name)
+					if not model then
+						status.set("새 리그 실패: " .. tostring(err), "error", 5)
+					end
+				else
+					model = ctx.newRig(root, getDesc(), name) -- unknown type: ask / settings default
+				end
+				if model then
+					Rig.applyExtras(model, Rig.unpackExtras(getExtras()), true)
+				end
+			end)
+		end
+		local menu = {
 			{ "shirt", "대상 리그에 적용", function()
 				if not Rig.target then
 					status.set("적용할 리그를 선택하세요", "warn", 4)
@@ -984,13 +1007,8 @@ function Avatars.mount(gui: GuiObject, ctx)
 					status.set(if ok then "적용했음: " .. name else "실패: " .. tostring(err), if ok then "ok" else "error", 3)
 				end)
 			end },
-			{ "person-standing", "이 모습으로 새 리그", function()
-				task.spawn(function()
-					local model = ctx.newRig(root, getDesc(), name)
-					if model then
-						Rig.applyExtras(model, Rig.unpackExtras(getExtras()), true)
-					end
-				end)
+			{ "person-standing", "새 리그", function()
+				spawnRig(rigType)
 			end },
 			{ "two-stacked-squares", "공유 코드 복사", function()
 				showCode(name, Rig.serialize(getDesc()), getExtras())
@@ -999,6 +1017,17 @@ function Avatars.mount(gui: GuiObject, ctx)
 				task.spawn(exportFile, name, Rig.serialize(getDesc()), getExtras())
 			end },
 		}
+		-- the other rig types, only when they differ from the saved one
+		local at = 3
+		for _, t in { "R15", "R6" } do
+			if rigType ~= t then
+				table.insert(menu, at, { "person-standing", ("%s로 새 리그"):format(t), function()
+					spawnRig(t)
+				end })
+				at += 1
+			end
+		end
+		return menu
 	end
 
 	function renderSaved()
@@ -1020,14 +1049,14 @@ function Avatars.mount(gui: GuiObject, ctx)
 			end
 			local menu = commonMenu(o.name, function()
 				return Rig.deserialize(o.data)
-			end, getExtras)
+			end, getExtras, o.rigType)
 			table.insert(menu, { "folder", "플레이스에도 저장", function()
-				saveTo("place", o.name, o.data, o.view, o.extras)
+				saveTo("place", o.name, o.data, o.view, o.extras, o.rigType)
 			end })
 			table.insert(menu, { "trash-can", "삭제", function()
 				Store.removeOutfit(i)
 				renderSaved()
-			end })
+			end, "error" })
 			avatarCard(pcGrid.grid, i, o.name, os.date("%Y-%m-%d", o.created or 0) .. (if o.extras then " · 커스텀 포함" else ""), function()
 				return Rig.deserialize(o.data)
 			end, menu, queue, o.view, getExtras)
@@ -1052,14 +1081,15 @@ function Avatars.mount(gui: GuiObject, ctx)
 				local f = d:FindFirstChild("AS_Extras")
 				return if f then Rig.packExtras(f:GetChildren()) else nil
 			end
-			local menu = commonMenu(d.Name, getDesc, getExtras)
+			local placeRigType = d:GetAttribute("AS_RigType")
+			local menu = commonMenu(d.Name, getDesc, getExtras, if placeRigType == "R6" or placeRigType == "R15" then placeRigType else nil)
 			table.insert(menu, { "floppy-disk", "PC에도 저장", function()
-				saveTo("pc", d.Name, Rig.serialize(d), nil, getExtras())
+				saveTo("pc", d.Name, Rig.serialize(d), nil, getExtras(), placeRigType)
 			end })
 			table.insert(menu, { "trash-can", "플레이스에서 삭제", function()
 				Rig.removeFromPlace(d)
 				renderSaved()
-			end })
+			end, "error" })
 			local yaw = d:GetAttribute("AS_ViewYaw")
 			avatarCard(placeGrid.grid, i, d.Name, "플레이스" .. (if d:FindFirstChild("AS_Extras") then " · 커스텀 포함" else ""), getDesc, menu, queue, if yaw then { yaw = yaw, pitch = d:GetAttribute("AS_ViewPitch"), zoom = d:GetAttribute("AS_ViewZoom") } else nil, getExtras)
 		end

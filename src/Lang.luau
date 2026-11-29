@@ -489,6 +489,7 @@ local EN: { [string]: string } = {
 	["결과 %d개 · 더 찾는 중..."] = "%d results · looking for more...",
 	["앞쪽 결과에는 조건에 맞는 아이템이 없음"] = "Nothing in the first results matches the filters",
 	["더 찾기"] = "Find more",
+	["%s로 새 리그"] = "New rig with %s",
 }
 
 -- word-order changes that plain fragment replacement can't express

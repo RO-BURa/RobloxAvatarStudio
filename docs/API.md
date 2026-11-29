@@ -87,7 +87,7 @@ for _, item in hats do print(item.id, item.name, item.price) end
 | Call | Returns |
 |---|---|
 | `saveOutfit(name, opts?)` | the name. `opts`: `where` (`"pc"` default, or `"place"`), `rig`, `includeCustom` (default `true`: custom accessories and tools) |
-| `listOutfits(where?)` | `{ {name, id?, created?} }` (`id` and `created` for `"pc"`) |
+| `listOutfits(where?)` | `{ {name, rigType?, id?, created?} }` (`rigType` is `"R6"` / `"R15"` when known; `id` and `created` for `"pc"`) |
 | `applyOutfit(nameOrId, opts?)` | the rig. `opts`: `where`, `rig` |
 
 ## Share codes
