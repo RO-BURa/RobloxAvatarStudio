@@ -600,6 +600,32 @@ function Catalog.bundlesForAsset(assetId: number)
 	return out
 end
 
+-- Candidate bundles for a set of off-sale asset ids ({ [bundleId] = bundle }).
+-- One request per asset, but an asset already inside an on-sale bundle found
+-- so far is skipped (a body bundle usually holds all six parts: 1 request, not 6).
+function Catalog.bundlesForAssets(ids: { number })
+	local candidates, covered = {}, {}
+	local requested = false
+	for _, id in ids do
+		if not covered[id] then
+			local cached = bundlesOfAsset[id] ~= nil
+			if requested and not cached then
+				task.wait(0.25) -- spaced out: the catalog API rate-limits
+			end
+			requested = requested or not cached
+			for _, b in Catalog.bundlesForAsset(id) or {} do
+				candidates[b.Id] = b
+				if not b.OffSale then
+					for _, aid in b.assetIds do
+						covered[aid] = true
+					end
+				end
+			end
+		end
+	end
+	return candidates
+end
+
 function Catalog.itemDetails(id: number, itemType: string)
 	local ok, raw = Util.pcallRetry(
 		AvatarEditorService.GetItemDetailsAsync,

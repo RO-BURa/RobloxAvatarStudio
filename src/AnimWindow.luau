@@ -403,8 +403,17 @@ function AnimWindow.mount(gui: GuiObject, ctx)
 
 		local searchBox = UI.input(scroll, { placeholder = if currentTab == "emotes" then "감정표현 검색 (Enter)" else "애니메이션 팩 검색 (Enter)", icon = "magnifying-glass", order = 0, size = UDim2.new(1, 0, 0, 32) })
 
-		if currentTab == "packs" and selectedPack then
-			local packBox = UI.box(scroll, "surface", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 1 }, 8)
+		local packHolder = UI.frame(scroll, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 1 })
+		UI.list(packHolder, 0)
+		local packToken = 0
+		local function showPack()
+			packToken += 1
+			local myP = packToken
+			UI.clear(packHolder)
+			if not (currentTab == "packs" and selectedPack) then
+				return
+			end
+			local packBox = UI.box(packHolder, "surface", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 1 }, 8)
 			UI.padding(packBox, 10)
 			UI.list(packBox, 8)
 			UI.label(packBox, { text = selectedPack.Name, weight = "Bold", textSize = 14, order = 0 })
@@ -430,7 +439,7 @@ function AnimWindow.mount(gui: GuiObject, ctx)
 			local pack = selectedPack
 			task.spawn(function()
 				local ok, anims = pcall(Anim.packAnimations, pack.Id)
-				if my ~= token then
+				if my ~= token or myP ~= packToken then
 					return
 				end
 				UI.clear(slots)
@@ -464,6 +473,7 @@ function AnimWindow.mount(gui: GuiObject, ctx)
 				end
 			end)
 		end
+		showPack()
 
 		local countLabel = UI.label(scroll, { text = "불러오는 중...", textSize = 12, color = "text2", order = 2 })
 		local grid = makeGrid(scroll, 3)
@@ -480,7 +490,8 @@ function AnimWindow.mount(gui: GuiObject, ctx)
 				else
 					card(grid, item, count, function()
 						selectedPack = item
-						render()
+						showPack()
+						scroll.CanvasPosition = Vector2.zero -- the pack box is at the top
 					end, false)
 				end
 			end

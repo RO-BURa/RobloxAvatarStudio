@@ -1595,18 +1595,45 @@ function Rig.packExtras(instances: { Instance }): string?
 	return Util.base64Encode(buffer.tostring(buf))
 end
 
+-- Limits for saved / shared extras (whole models included). Meshes and
+-- textures are asset ids, not data, so real rigs stay far below these.
+Rig.MAX_EXTRAS_CHARS = 24 * 1024 * 1024
+Rig.MAX_INSTANCES = 20000
+
+function Rig.withinLimits(list: { Instance }): boolean
+	local n = 0
+	for _, inst in list do
+		n += 1 + #inst:GetDescendants()
+	end
+	if n > Rig.MAX_INSTANCES then
+		for _, inst in list do
+			inst:Destroy()
+		end
+		warn(("[Avatar Studio] refused saved data with %d instances (limit %d)"):format(n, Rig.MAX_INSTANCES))
+		return false
+	end
+	return true
+end
+
 function Rig.unpackExtras(b64: string?): { Instance }
-	if not b64 or b64 == "" then
+	if not b64 or b64 == "" or #b64 > Rig.MAX_EXTRAS_CHARS then
 		return {}
 	end
-	local bytes = Util.base64Decode(b64)
-	if not bytes then
+	local okB, bytes = pcall(Util.base64Decode, b64)
+	if not okB or not bytes then
+		return {}
+	end
+	if (Util.rbxmInstanceCount(bytes) or 0) > Rig.MAX_INSTANCES then
+		warn("[Avatar Studio] refused saved data: too many instances")
 		return {}
 	end
 	local ok, list = pcall(function()
 		return SerializationService:DeserializeInstancesAsync(buffer.fromstring(bytes))
 	end)
-	return if ok and type(list) == "table" then list else {}
+	if not ok or type(list) ~= "table" or not Rig.withinLimits(list) then
+		return {}
+	end
+	return list
 end
 
 -------------------------------------------------------------------------------

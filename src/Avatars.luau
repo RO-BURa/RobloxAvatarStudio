@@ -30,7 +30,15 @@ function Avatars.toCode(name: string, serialized, extras: string?, rigType: stri
 	return "AVS1:" .. Util.base64Encode(json)
 end
 
+-- Codes and files come from anyone: anything bigger than this is refused before
+-- decoding (a real whole-model code is well under it; meshes aren't inside).
+Avatars.MAX_CODE_CHARS = 24 * 1024 * 1024
+Avatars.MAX_FILE_BYTES = 24 * 1024 * 1024
+
 function Avatars.fromCode(text: string): (any?, string?)
+	if #(text or "") > Avatars.MAX_CODE_CHARS then
+		return nil, ("코드가 너무 큼 (%d MB 넘음)"):format(Avatars.MAX_CODE_CHARS // 1048576)
+	end
 	local b64 = string.match(text or "", "AVS1:([%w%+/=]+)")
 	if not b64 then
 		return nil, "Avatar Studio 코드(AVS1:...)를 찾지 못함"
@@ -115,10 +123,13 @@ function Avatars.mount(gui: GuiObject, ctx)
 	-- Read a binary .rbxm with SerializationService and pull an avatar out of it:
 	-- an Avatar Studio export (AvatarStudioData), any HumanoidDescription, or a rig.
 	local function fromModelFile(bytes: string)
+		if (Util.rbxmInstanceCount(bytes) or 0) > Rig.MAX_INSTANCES then
+			return nil
+		end
 		local ok, insts = pcall(function()
 			return game:GetService("SerializationService"):DeserializeInstancesAsync(buffer.fromstring(bytes))
 		end)
-		if not ok or type(insts) ~= "table" then
+		if not ok or type(insts) ~= "table" or not Rig.withinLimits(insts) then
 			return nil
 		end
 		for _, inst in insts do
@@ -295,6 +306,10 @@ function Avatars.mount(gui: GuiObject, ctx)
 			return
 		end
 		local list = Rig.unpackExtras(extras)
+		if extras and extras ~= "" and #list == 0 then
+			status.set("커스텀 아이템 데이터를 읽지 못함 (손상됐거나 너무 큼) — 옷·장신구만 불러옴", "warn", 6)
+			extras = nil
+		end
 		local rigType = opts.rigType or (if Rig.bodyOf(list) then "Custom" else nil)
 		current = { desc = desc, serialized = Rig.serialize(desc), extras = extras, rigType = rigType }
 		local nScripts = if opts.untrusted then Rig.countScripts(list) else 0
@@ -592,6 +607,10 @@ function Avatars.mount(gui: GuiObject, ctx)
 					task.spawn(function()
 						local ok, file = pcall(StudioService.PromptImportFile, StudioService, { "avatar", "rbxmx", "txt", "rbxm" })
 						if not ok or not file then
+							return
+						end
+						if file.Size > Avatars.MAX_FILE_BYTES then
+							status.set(("파일이 너무 큼 (%d MB 넘음)"):format(Avatars.MAX_FILE_BYTES // 1048576), "error", 6)
 							return
 						end
 						local okRead, contents = pcall(file.GetBinaryContents, file)

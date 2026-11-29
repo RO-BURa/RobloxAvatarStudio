@@ -1237,7 +1237,24 @@ function Shop.mount(gui: GuiObject, ctx)
 		frame.Destroying:Connect(function()
 			liveCards[card] = nil
 		end)
-		if not isEmote then
+		if Anim.isPackAnim(item) then
+			-- one animation out of a pack: wear it (main button) or just watch it, looping
+			local playBtn = UI.button(scroll, { text = "", icon = "play-small", kind = "secondary", size = UDim2.new(1, 0, 0, 30), order = 7, textSize = 13 })
+			local function playRefresh()
+				local playingThis = Anim.isPlayingKey(Anim.emoteKey(item))
+				playBtn.setText(if playingThis and not Anim.state.paused then "일시정지" elseif playingThis then "계속 재생" else "리그에서 재생 (반복)")
+				playBtn.setIcon(if playingThis and not Anim.state.paused then "pause-small" else "play-small")
+			end
+			playBtn.inst.Activated:Connect(function()
+				playEmote(item)
+			end)
+			conn(Anim.changed:Connect(function()
+				if my == viewToken then
+					playRefresh()
+				end
+			end))
+			playRefresh()
+		elseif not isEmote then
 			UI.label(scroll, { text = "Shift+클릭으로 목록에서 바로 입고 벗을 수 있음", textSize = 11, color = "text3", order = 7 })
 		end
 

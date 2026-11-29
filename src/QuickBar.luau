@@ -147,15 +147,7 @@ function QuickBar.mount(host, ctx)
 			if #offIds > 0 then
 				loading.Visible = true
 				loading.Text = "번들 찾는 중..."
-				local candidates = {}
-				for i, id in offIds do
-					if i > 1 then
-						task.wait(0.25)
-					end
-					for _, b in Catalog.bundlesForAsset(id) or {} do
-						candidates[b.Id] = b
-					end
-				end
+				local candidates = Catalog.bundlesForAssets(offIds)
 				if not pop.panel.Parent then
 					return
 				end
@@ -383,7 +375,42 @@ function QuickBar.mount(host, ctx)
 			b.setSelected(mode == id)
 		end
 	end
+	-- prefetch prices (and bundles for off-sale parts) of what the rig wears, a
+	-- moment after it changes, so the price panel opens without waiting.
+	-- Everything is cached for the session, so only new items cost a request.
+	local warmToken = 0
+	local function warmPrices()
+		warmToken += 1
+		local my = warmToken
+		task.delay(1.5, function()
+			if my ~= warmToken or not Rig.target or Rig.busy then
+				return
+			end
+			local ids = {}
+			for _, w in Rig.wearing(Rig.currentDescription(), Rig.target) do
+				table.insert(ids, w.id)
+			end
+			if #ids == 0 then
+				return
+			end
+			local details = Catalog.assetDetails(ids)
+			if my ~= warmToken then
+				return
+			end
+			local off = {}
+			for _, id in ids do
+				local d = details[id]
+				if d and d.OffSale then
+					table.insert(off, id)
+				end
+			end
+			if #off > 0 then
+				Catalog.bundlesForAssets(off)
+			end
+		end)
+	end
 	table.insert(connections, Rig.changed:Connect(update))
+	table.insert(connections, Rig.changed:Connect(warmPrices))
 	table.insert(connections, Anim.changed:Connect(updateState))
 	table.insert(connections, ctx.widgets.anim.onOpenChanged(updateState))
 	ctx.layerCard.onOpen(updateState)

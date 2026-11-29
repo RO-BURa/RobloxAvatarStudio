@@ -212,52 +212,94 @@ for i = 1, #B64 do
 	B64_INDEX[string.byte(B64, i)] = i - 1
 end
 
-function Util.base64Encode(s: string): string
-	local out = {}
-	for i = 1, #s, 3 do
-		local a, b, c = string.byte(s, i, i + 2)
-		local n = a * 65536 + (b or 0) * 256 + (c or 0)
-		local c1 = bit32.extract(n, 18, 6)
-		local c2 = bit32.extract(n, 12, 6)
-		local c3 = bit32.extract(n, 6, 6)
-		local c4 = bit32.extract(n, 0, 6)
-		table.insert(out, string.sub(B64, c1 + 1, c1 + 1) .. string.sub(B64, c2 + 1, c2 + 1)
-			.. (if b then string.sub(B64, c3 + 1, c3 + 1) else "=")
-			.. (if c then string.sub(B64, c4 + 1, c4 + 1) else "="))
+local B64_BYTE = {}
+for i = 1, #B64 do
+	B64_BYTE[i - 1] = string.byte(B64, i)
+end
+
+-- let Studio breathe during long loops (only where the caller can yield)
+local function breathe(t0: number): number
+	if os.clock() - t0 > 0.03 and coroutine.isyieldable() then
+		task.wait()
+		return os.clock()
 	end
-	return table.concat(out)
+	return t0
+end
+
+function Util.base64Encode(s: string): string
+	local n = #s
+	local src = buffer.fromstring(s)
+	local out = buffer.create(((n + 2) // 3) * 4)
+	local o = 0
+	local t0 = os.clock()
+	for i = 0, n - 1, 3 do
+		local a = buffer.readu8(src, i)
+		local b = if i + 1 < n then buffer.readu8(src, i + 1) else nil
+		local c = if i + 2 < n then buffer.readu8(src, i + 2) else nil
+		local v = a * 65536 + (b or 0) * 256 + (c or 0)
+		buffer.writeu8(out, o, B64_BYTE[v // 262144])
+		buffer.writeu8(out, o + 1, B64_BYTE[(v // 4096) % 64])
+		buffer.writeu8(out, o + 2, if b then B64_BYTE[(v // 64) % 64] else 61)
+		buffer.writeu8(out, o + 3, if c then B64_BYTE[v % 64] else 61)
+		o += 4
+		if i % 98304 == 0 then
+			t0 = breathe(t0)
+		end
+	end
+	return buffer.tostring(out)
 end
 
 function Util.base64Decode(s: string): string?
 	s = string.gsub(s, "[^%w%+/=]", "")
-	local out = {}
-	for i = 1, #s, 4 do
-		local chunk = string.sub(s, i, i + 3)
-		if #chunk < 4 then
-			break
-		end
-		local n, pad = 0, 0
-		for j = 1, 4 do
-			local ch = string.byte(chunk, j)
-			local v = B64_INDEX[ch]
-			if ch == 61 then -- '='
-				v = 0
-				pad += 1
-			elseif v == nil then
-				return nil
-			end
-			n = n * 64 + v
-		end
-		local bytes = string.char(bit32.extract(n, 16, 8), bit32.extract(n, 8, 8), bit32.extract(n, 0, 8))
-		table.insert(out, string.sub(bytes, 1, 3 - pad))
+	local n = #s - #s % 4
+	if n == 0 then
+		return ""
 	end
-	return table.concat(out)
+	local pad = 0
+	if string.byte(s, n) == 61 then
+		pad += 1
+		if string.byte(s, n - 1) == 61 then
+			pad += 1
+		end
+	end
+	local src = buffer.fromstring(s)
+	local out = buffer.create(n // 4 * 3)
+	local o = 0
+	local t0 = os.clock()
+	for i = 0, n - 4, 4 do
+		local v = (B64_INDEX[buffer.readu8(src, i)] or 0) * 262144
+			+ (B64_INDEX[buffer.readu8(src, i + 1)] or 0) * 4096
+			+ (B64_INDEX[buffer.readu8(src, i + 2)] or 0) * 64
+			+ (B64_INDEX[buffer.readu8(src, i + 3)] or 0)
+		buffer.writeu8(out, o, v // 65536)
+		buffer.writeu8(out, o + 1, (v // 256) % 256)
+		buffer.writeu8(out, o + 2, v % 256)
+		o += 3
+		if i % 131072 == 0 then
+			t0 = breathe(t0)
+		end
+	end
+	return buffer.readstring(out, 0, o - pad)
 end
 
 -------------------------------------------------------------------------------
 -- LZ4 block decoder (Roblox binary .rbxm chunks are LZ4 compressed)
 -------------------------------------------------------------------------------
+-- Instance count a binary .rbxm declares in its header (checked before the
+-- engine unpacks it: a few KB can hold a huge, highly compressible tree).
+function Util.rbxmInstanceCount(bytes: string): number?
+	if #bytes < 24 or string.sub(bytes, 1, 8) ~= "<roblox!" then
+		return nil
+	end
+	return (string.unpack("<I4", bytes, 21))
+end
+
+Util.MAX_UNPACKED = 64 * 1024 * 1024 -- decompression bomb guard (a chunk claiming GBs)
+
 function Util.lz4Block(src: string, pos: number, len: number, outLen: number): string
+	if outLen < 0 or outLen > Util.MAX_UNPACKED then
+		error("chunk too large", 0)
+	end
 	local out = buffer.create(outLen)
 	local op = 0
 	local i = pos

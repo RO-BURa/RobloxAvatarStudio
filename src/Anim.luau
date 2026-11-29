@@ -30,6 +30,20 @@ function Anim.isEmote(item): boolean
 	return item ~= nil and item.ItemType ~= "Bundle" and item.AssetType == "EmoteAnimation"
 end
 
+-- one animation out of a pack (idle, walk, ...), sold / listed on its own
+local PACK_ASSET_TYPES = {
+	IdleAnimation = true,
+	WalkAnimation = true,
+	RunAnimation = true,
+	JumpAnimation = true,
+	FallAnimation = true,
+	ClimbAnimation = true,
+	SwimAnimation = true,
+}
+function Anim.isPackAnim(item): boolean
+	return item ~= nil and item.ItemType ~= "Bundle" and PACK_ASSET_TYPES[item.AssetType] == true
+end
+
 function Anim.isPack(item): boolean
 	return item ~= nil and item.ItemType == "Bundle" and item.BundleType == "Animations"
 end
@@ -41,18 +55,39 @@ local function firstAnimation(inst: Instance): Animation?
 	return inst:FindFirstChildWhichIsA("Animation", true)
 end
 
+-- Asset root object. InsertService:LoadAsset yields (requests run in parallel);
+-- game:GetObjects blocks Studio, one call at a time (~0.4 s each), so it's only
+-- the fallback for assets LoadAsset refuses.
+local InsertService = game:GetService("InsertService")
+local function loadAssetRoot(assetId: number): (Instance?, string?)
+	local ok, model = pcall(InsertService.LoadAsset, InsertService, assetId)
+	if ok and model then
+		local root = model:GetChildren()[1]
+		if root then
+			root.Parent = nil
+			model:Destroy()
+			return root
+		end
+	end
+	local okG, objs = pcall(function()
+		return game:GetObjects("rbxassetid://" .. assetId)
+	end)
+	if okG and objs and objs[1] then
+		return objs[1]
+	end
+	return nil, tostring(if okG then "empty asset" else objs)
+end
+
 -- Emote asset -> Animation (cached)
 function Anim.emoteAnimation(assetId: number): (Animation?, string?)
 	if animCache[assetId] then
 		return animCache[assetId]
 	end
-	local ok, objs = pcall(function()
-		return game:GetObjects("rbxassetid://" .. assetId)
-	end)
-	if not ok or not objs or not objs[1] then
-		return nil, "애니메이션을 불러오지 못함: " .. tostring(objs)
+	local root, err = loadAssetRoot(assetId)
+	if not root then
+		return nil, "애니메이션을 불러오지 못함: " .. tostring(err)
 	end
-	local anim = firstAnimation(objs[1])
+	local anim = firstAnimation(root)
 	if not anim then
 		return nil, "애니메이션이 들어있지 않은 에셋"
 	end
@@ -68,18 +103,35 @@ function Anim.packAnimations(bundleId: number)
 	end
 	local details = Util.retry(AssetService.GetBundleDetailsAsync, AssetService, bundleId)
 	local out = {}
+	local ids = {}
 	for _, item in details.Items do
 		if item.Type == "Asset" then
-			local ok, objs = Util.pcallRetry(function()
-				return game:GetObjects("rbxassetid://" .. item.Id)
+			table.insert(ids, item.Id)
+		end
+	end
+	-- fetch every animation asset at once, then read them in bundle order
+	local loaded, pending = {}, #ids
+	for i, id in ids do
+		task.spawn(function()
+			local ok, root = Util.pcallRetry(function()
+				return (assert(loadAssetRoot(id)))
 			end)
-			if ok and objs and objs[1] then
-				local r15 = objs[1]:FindFirstChild("R15Anim") or objs[1]
-				for _, slot in Anim.PACK_SLOTS do
-					local folder = r15:FindFirstChild(slot[1])
-					if folder and not out[slot[1]] then
-						out[slot[1]] = firstAnimation(folder)
-					end
+			loaded[i] = if ok then root else nil
+			pending -= 1
+		end)
+	end
+	local t0 = os.clock()
+	while pending > 0 and os.clock() - t0 < 20 do
+		task.wait()
+	end
+	for i = 1, #ids do
+		local obj = loaded[i]
+		if obj then
+			local r15 = obj:FindFirstChild("R15Anim") or obj
+			for _, slot in Anim.PACK_SLOTS do
+				local folder = r15:FindFirstChild(slot[1])
+				if folder and not out[slot[1]] then
+					out[slot[1]] = firstAnimation(folder)
 				end
 			end
 		end
@@ -194,7 +246,8 @@ function Anim.setSpeed(v: number)
 end
 
 -- Play an Animation on model. Returns ok, err.
-function Anim.play(model: Model, animation: Animation, name: string?, key: string?): (boolean, string?)
+-- forceLoop: always loop (single pack animations: a jump played once is over in half a second)
+function Anim.play(model: Model, animation: Animation, name: string?, key: string?, forceLoop: boolean?): (boolean, string?)
 	Anim.stop()
 	-- a newer play request cancels this one (prevents two tracks blending)
 	local myToken = playToken
@@ -226,7 +279,7 @@ function Anim.play(model: Model, animation: Animation, name: string?, key: strin
 	end
 	stopAllTracks(animator)
 	resetPose(model)
-	track.Looped = state.loop
+	track.Looped = forceLoop == true or state.loop
 	track:Play(0, 1, state.speed)
 	-- make sure the rig actually moves (R15 animations do nothing on R6 rigs)
 	for _ = 1, 3 do
@@ -358,7 +411,8 @@ function Anim.playEmote(model: Model, item): (boolean, string?)
 	if not anim then
 		return false, err
 	end
-	local ok, playErr = Anim.play(model, anim, item.Name, key)
+	-- single pack animations (idle, jump, ...) loop so there's something to see
+	local ok, playErr = Anim.play(model, anim, item.Name, key, Anim.isPackAnim(item))
 	if not ok then
 		warn("[Avatar Studio] 재생 실패:", item.Name, playErr)
 	end

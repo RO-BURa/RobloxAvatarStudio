@@ -508,6 +508,10 @@ local EN: { [string]: string } = {
 	["표준 R6/R15 리그가 아니라서 모델을 통째로 저장해요 (몸, 파츠, 툴, 스크립트 포함)"] = "Not a standard R6/R15 rig, so the whole model is saved (body, parts, tools and scripts)",
 	["기어"] = "Gear",
 	["기어에서 Tool을 찾지 못함"] = "No Tool found in the gear",
+	["코드가 너무 큼 (%d MB 넘음)"] = "Code too large (over %d MB)",
+	["커스텀 아이템 데이터를 읽지 못함 (손상됐거나 너무 큼) — 옷·장신구만 불러옴"] = "Couldn't read the custom item data (damaged or too large) — loaded clothing and accessories only",
+	["파일이 너무 큼 (%d MB 넘음)"] = "File too large (over %d MB)",
+	["리그에서 재생 (반복)"] = "Play on rig (loop)",
 }
 
 -- word-order changes that plain fragment replacement can't express
