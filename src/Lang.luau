@@ -490,6 +490,12 @@ local EN: { [string]: string } = {
 	["앞쪽 결과에는 조건에 맞는 아이템이 없음"] = "Nothing in the first results matches the filters",
 	["더 찾기"] = "Find more",
 	["%s로 새 리그"] = "New rig with %s",
+	["번들 찾는 중..."] = "Finding bundles...",
+	["판매 중 %d개 + 번들 %d개 합계"] = "Total of %d for sale + %d bundles",
+	[" · 살 수 없는 %d개 제외"] = " · %d not buyable, excluded",
+	["번들 · 입은 파츠 %d개 포함"] = "Bundle · includes %d worn parts",
+	["번들로"] = "in bundle",
+	["살 수 없는 %d개 제외 (판매 중지, 파는 번들 없음)"] = "%d not buyable, excluded (off sale, no bundle on sale)",
 }
 
 -- word-order changes that plain fragment replacement can't express

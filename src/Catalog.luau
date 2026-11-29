@@ -559,6 +559,45 @@ function Catalog.assetDetails(ids: { number })
 	return result, failed
 end
 
+-- Bundles that contain an asset (web API through LocalRobloxRelay; the engine
+-- only goes bundle -> items). { {Id, Name, Price, OffSale, ItemType="Bundle", assetIds} } or nil
+local bundlesOfAsset = {}
+function Catalog.bundlesForAsset(assetId: number)
+	if bundlesOfAsset[assetId] then
+		return bundlesOfAsset[assetId]
+	end
+	local ok, body = Util.pcallRetry(Relay.get, ("https://catalog.roblox.com/v1/assets/%d/bundles?limit=10"):format(assetId))
+	if not ok then
+		return nil
+	end
+	local okJ, data = pcall(HttpService.JSONDecode, HttpService, body)
+	if not okJ or type(data) ~= "table" or type(data.data) ~= "table" then
+		return nil
+	end
+	local out = {}
+	for _, b in data.data do
+		local product = type(b.product) == "table" and b.product or {}
+		local forSale = product.isForSale == true or product.isFree == true
+		local assetIds = {}
+		for _, it in (type(b.items) == "table" and b.items or {}) do
+			if it.type == "Asset" and tonumber(it.id) then
+				table.insert(assetIds, tonumber(it.id))
+			end
+		end
+		table.insert(out, {
+			Id = b.id,
+			ItemType = "Bundle",
+			Name = b.name or ("#" .. tostring(b.id)),
+			BundleType = b.bundleType,
+			Price = if forSale then (product.priceInRobux or 0) else nil,
+			OffSale = not forSale,
+			assetIds = assetIds,
+		})
+	end
+	bundlesOfAsset[assetId] = out
+	return out
+end
+
 function Catalog.itemDetails(id: number, itemType: string)
 	local ok, raw = Util.pcallRetry(
 		AvatarEditorService.GetItemDetailsAsync,

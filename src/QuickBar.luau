@@ -118,7 +118,7 @@ function QuickBar.mount(host, ctx)
 			if not pop.panel.Parent then
 				return
 			end
-			loading:Destroy()
+			loading.Visible = false
 			local rows = {}
 			local total, forSale, skipped, unknown = 0, 0, 0, 0
 			for _, w in worn do
@@ -135,6 +135,70 @@ function QuickBar.mount(host, ctx)
 				end
 				table.insert(rows, item)
 			end
+			-- off-sale parts (body parts are sold only in bundles): find bundles that
+			-- contain them; pick on-sale bundles covering the most of them first
+			local bundleRows = {}
+			local offIds = {}
+			for _, item in rows do
+				if item.OffSale and not item.Unknown then
+					table.insert(offIds, item.Id)
+				end
+			end
+			if #offIds > 0 then
+				loading.Visible = true
+				loading.Text = "번들 찾는 중..."
+				local candidates = {}
+				for i, id in offIds do
+					if i > 1 then
+						task.wait(0.25)
+					end
+					for _, b in Catalog.bundlesForAsset(id) or {} do
+						candidates[b.Id] = b
+					end
+				end
+				if not pop.panel.Parent then
+					return
+				end
+				loading.Visible = false
+				local uncovered = {}
+				for _, id in offIds do
+					uncovered[id] = true
+				end
+				while true do
+					local best, bestCount = nil, 0
+					for _, b in candidates do
+						if not b.OffSale then
+							local n = 0
+							for _, aid in b.assetIds do
+								if uncovered[aid] then
+									n += 1
+								end
+							end
+							if n > bestCount or (n == bestCount and n > 0 and best and (b.Price or 0) < (best.Price or 0)) then
+								best, bestCount = b, n
+							end
+						end
+					end
+					if not best then
+						break
+					end
+					best.covers = bestCount
+					table.insert(bundleRows, best)
+					candidates[best.Id] = nil
+					for _, aid in best.assetIds do
+						uncovered[aid] = nil
+					end
+				end
+				for _, item in rows do
+					if item.OffSale and not item.Unknown and not uncovered[item.Id] then
+						item.InBundle = true
+						skipped -= 1
+					end
+				end
+				for _, b in bundleRows do
+					total += b.Price or 0
+				end
+			end
 			table.sort(rows, function(a, b)
 				return (if a.OffSale or a.Unknown then -1 else a.Price or 0) > (if b.OffSale or b.Unknown then -1 else b.Price or 0)
 			end)
@@ -144,13 +208,16 @@ function QuickBar.mount(host, ctx)
 			UI.icon(sumRow, { name = "robux", size = 18, order = 1 })
 			UI.label(sumRow, { text = Util.formatNumber(total), weight = "Bold", textSize = 18, autoX = true, size = UDim2.new(0, 0, 1, 0), order = 2 })
 			UI.label(pop.panel, {
-				text = if skipped > 0 then ("판매 중 %d개 합계 · 판매 중지/번들 전용 %d개는 제외"):format(forSale, skipped) else ("판매 중 %d개 합계"):format(forSale),
+				text = if #bundleRows > 0 then ("판매 중 %d개 + 번들 %d개 합계"):format(forSale, #bundleRows) else ("판매 중 %d개 합계"):format(forSale),
 				textSize = 11,
 				color = "text3",
 				wrap = true,
 				autoY = true,
 				order = 3,
 			})
+			if skipped > 0 then
+				UI.label(pop.panel, { text = ("살 수 없는 %d개 제외 (판매 중지, 파는 번들 없음)"):format(skipped), textSize = 11, color = "text3", wrap = true, autoY = true, order = 3 })
+			end
 			if unknown > 0 then
 				UI.label(pop.panel, {
 					text = ("%d개는 가격을 못 불러옴 (요청 제한일 수 있음 — 잠시 후 다시)"):format(unknown),
@@ -162,8 +229,25 @@ function QuickBar.mount(host, ctx)
 				})
 			end
 			-- item list
-			local list = UI.scroll(pop.panel, { Size = UDim2.new(1, 0, 0, math.min(#rows, 6) * 40), LayoutOrder = 4 })
+			local list = UI.scroll(pop.panel, { Size = UDim2.new(1, 0, 0, math.min(#rows + #bundleRows, 6) * 40), LayoutOrder = 4 })
 			UI.list(list, 4)
+			-- bundles first (what you'd actually buy for the parts)
+			for i, b in bundleRows do
+				local row = UI.frame(list, { Size = UDim2.new(1, -6, 0, 36), LayoutOrder = -100 + i })
+				local th = UI.box(row, "thumb", { Size = UDim2.fromOffset(36, 36) }, 6)
+				UI.new("ImageLabel", { BackgroundTransparency = 1, Image = Catalog.thumb(b, 150), Size = UDim2.fromScale(1, 1), Parent = th })
+				UI.label(row, { text = b.Name, textSize = 12, weight = "Medium", position = UDim2.fromOffset(44, 2), size = UDim2.new(1, -110, 0, 16) })
+				UI.label(row, { text = ("번들 · 입은 파츠 %d개 포함"):format(b.covers or 0), textSize = 11, color = "text3", position = UDim2.fromOffset(44, 19), size = UDim2.new(1, -110, 0, 14) })
+				UI.label(row, {
+					text = Catalog.priceText(b),
+					textSize = 12,
+					color = "text",
+					position = UDim2.new(1, 0, 0, 0),
+					anchor = Vector2.new(1, 0),
+					size = UDim2.new(0, 64, 1, 0),
+					align = Enum.TextXAlignment.Right,
+				})
+			end
 			for i, item in rows do
 				local row = UI.frame(list, { Size = UDim2.new(1, -6, 0, 36), LayoutOrder = i })
 				local th = UI.box(row, "thumb", { Size = UDim2.fromOffset(36, 36) }, 6)
@@ -171,7 +255,7 @@ function QuickBar.mount(host, ctx)
 				UI.label(row, { text = item.Name, textSize = 12, weight = "Medium", position = UDim2.fromOffset(44, 2), size = UDim2.new(1, -110, 0, 16) })
 				UI.label(row, { text = Rig.TYPE_LABEL[item.AssetType] or tostring(item.AssetType), textSize = 11, color = "text3", position = UDim2.fromOffset(44, 19), size = UDim2.new(1, -110, 0, 14) })
 				UI.label(row, {
-					text = if item.Unknown then "?" else Catalog.priceText(item),
+					text = if item.Unknown then "?" elseif item.InBundle then "번들로" else Catalog.priceText(item),
 					textSize = 12,
 					color = if item.OffSale or item.Unknown then "text3" else "text",
 					position = UDim2.new(1, 0, 0, 0),
@@ -196,16 +280,19 @@ function QuickBar.mount(host, ctx)
 						("R$ %d (%d)"):format(total, forSale),
 						"",
 					}
+					for _, b in bundleRows do
+						table.insert(lines, ("https://www.roblox.com/bundles/%d   %s  (%s)"):format(b.Id, b.Name, Catalog.priceText(b)))
+					end
 					for _, item in rows do
 						if not item.OffSale and not item.Unknown then
 							table.insert(lines, ("https://www.roblox.com/catalog/%d   %s  (%s)"):format(item.Id, item.Name, Catalog.priceText(item)))
 						end
 					end
-					if skipped + unknown > 0 then
+					if skipped + unknown > 0 then -- (items covered by a bundle above aren't repeated)
 						table.insert(lines, "")
 						table.insert(lines, Lang.t("-- 판매 중지 / 번들 전용 / 가격 확인 실패"))
 						for _, item in rows do
-							if item.OffSale or item.Unknown then
+							if (item.OffSale and not item.InBundle) or item.Unknown then
 								table.insert(lines, ("https://www.roblox.com/catalog/%d   %s"):format(item.Id, item.Name))
 							end
 						end
