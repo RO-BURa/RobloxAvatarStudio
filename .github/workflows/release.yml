@@ -1,0 +1,49 @@
+# Push a v* tag -> build the plugin .rbxm and create a GitHub Release with it
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check version matches the tag
+        run: |
+          version=$(grep -oP 'return "\K[0-9.]+' src/Version.luau)
+          if [ "v${version}" != "$GITHUB_REF_NAME" ]; then
+            echo "src/Version.luau says ${version} but the tag is ${GITHUB_REF_NAME}" >&2
+            exit 1
+          fi
+
+      - name: Install Rojo
+        run: |
+          version=$(grep -oP 'rojo-rbx/rojo@\K[0-9.]+' rokit.toml)
+          curl -sSfL -o rojo.zip "https://github.com/rojo-rbx/rojo/releases/download/v${version}/rojo-${version}-linux-x86_64.zip"
+          unzip -q rojo.zip -d "$RUNNER_TEMP/rojo"
+          chmod +x "$RUNNER_TEMP/rojo/rojo"
+          echo "$RUNNER_TEMP/rojo" >> "$GITHUB_PATH"
+
+      - name: Build
+        run: rojo build default.project.json -o AvatarStudio.rbxm
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<EOF
+          Download \`AvatarStudio.rbxm\` and put it in your local plugins folder
+          (\`%LOCALAPPDATA%\\Roblox\\Plugins\` on Windows), then restart Roblox Studio.
+
+          Optional: [LocalRobloxRelay](https://github.com/RO-BURa/LocalRobloxRelay) for faster, local access to Roblox web APIs.
+
+          Unofficial; not affiliated with Roblox Corporation. MIT license.
+          EOF
+          gh release create "$GITHUB_REF_NAME" AvatarStudio.rbxm --title "Avatar Studio $GITHUB_REF_NAME" --notes-file notes.md --generate-notes
