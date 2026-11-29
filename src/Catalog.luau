@@ -4,7 +4,13 @@ local Util = require(script.Parent.Util)
 
 local Catalog = {}
 
-Catalog.PRICE_MAX = 1000 -- slider top end; at max it means "no upper limit"
+Catalog.PRICE_MAX = 1000 -- price slider top end (dragging it there means "no upper limit")
+Catalog.NO_LIMIT = -1 -- maxPrice value for "no upper limit"; typed prices can go above PRICE_MAX
+Catalog.PRICE_TYPED_MAX = 10000000
+
+function Catalog.hasMaxPrice(maxP: number?): boolean
+	return type(maxP) == "number" and maxP >= 0
+end
 
 Catalog.CATEGORIES = {
 	{ id = "hair", label = "헤어", icon = "head-female", assets = { "HairAccessory" } },
@@ -325,7 +331,10 @@ function Catalog.searchWeb(spec, node, keep)
 	-- the list (and infinite scroll) doesn't stall on an empty page
 	local function fetchNonEmpty()
 		local items, err
-		for _ = 1, 5 do
+		for i = 1, 5 do
+			if i > 1 then
+				task.wait(0.4)
+			end
 			items, err = fetchPage()
 			if not items or #items > 0 or tIndex > #queries then
 				break
@@ -415,7 +424,7 @@ function Catalog.search(spec)
 		minP, maxP = 0, 0
 	end
 	params.MinPrice = minP
-	if maxP and maxP < Catalog.PRICE_MAX then
+	if Catalog.hasMaxPrice(maxP) then
 		params.MaxPrice = maxP
 	end
 	pcall(function()
@@ -437,7 +446,7 @@ function Catalog.search(spec)
 		if p < minP then
 			return false
 		end
-		if maxP and maxP < Catalog.PRICE_MAX and p > maxP then
+		if Catalog.hasMaxPrice(maxP) and p > maxP then
 			return false
 		end
 		return true

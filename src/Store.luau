@@ -23,7 +23,7 @@ local DEFAULT_PREFS = {
 	creatorMode = "all", -- all | roblox | community | name
 	creatorName = "",
 	minPrice = 0,
-	maxPrice = 1000,
+	priceMax = -1, -- -1 = no upper limit (replaces the old maxPrice, where 1000 meant no limit)
 	freeOnly = false,
 	includeOffsale = false,
 	-- editor
@@ -103,7 +103,7 @@ return function(plugin)
 	end
 
 	function Store.resetFilters()
-		for _, k in { "sort", "creatorMode", "creatorName", "minPrice", "maxPrice", "freeOnly", "includeOffsale" } do
+		for _, k in { "sort", "creatorMode", "creatorName", "minPrice", "priceMax", "freeOnly", "includeOffsale" } do
 			data.prefs[k] = DEFAULT_PREFS[k]
 		end
 		Store.save()
