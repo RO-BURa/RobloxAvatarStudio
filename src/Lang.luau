@@ -481,6 +481,11 @@ local EN: { [string]: string } = {
 	["주소는 http(s):// 로 시작하고 {path} 가 들어가야 함 (예: https://{sub}.roproxy.com{path})"] = "The address must start with http(s):// and contain {path} (e.g. https://{sub}.roproxy.com{path})",
 	["정보"] = "About",
 	["Avatar Studio v%s · MIT 라이선스. Roblox Corporation과 관계없는 비공식 플러그인이며, Roblox가 만들거나 승인·지원하지 않음. \"Roblox\"는 Roblox Corporation의 상표."] = "Avatar Studio v%s · MIT license. An unofficial plugin, not affiliated with, made, endorsed or supported by Roblox Corporation. \"Roblox\" is a trademark of Roblox Corporation.",
+	["외부 API (_G)"] = "External API (_G)",
+	["켜짐 — _G.%s (명령창에서 print(select(2, _G.%s.help())) 로 목록 확인)"] = "On — _G.%s (list the functions with print(select(2, _G.%s.help())) in the command bar)",
+	["꺼짐"] = "Off",
+	["_G에 API 노출 (스크립트 · 다른 플러그인 · AI 도구에서 사용)"] = "Expose the API on _G (for scripts, other plugins and AI tools)",
+	["속성 이름은 영문 · 숫자 · _ 만 (숫자로 시작 불가). 함수 설명: 저장소의 docs/API.md"] = "Letters, digits and _ only (can't start with a digit). Function reference: docs/API.md in the repository",
 }
 
 -- word-order changes that plain fragment replacement can't express

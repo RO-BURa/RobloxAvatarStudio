@@ -1599,7 +1599,67 @@ function Shop.mount(gui: GuiObject, ctx)
 		showProxyNote()
 		refreshRelay(false)
 
-		local dataSec = UI.section(scroll, "저장 데이터", 8)
+		-- external API on _G (scripts, other plugins, AI tools)
+		local apiSec = UI.section(scroll, "외부 API (_G)", 8)
+		local apiStatus = UI.label(apiSec, { text = "", textSize = 12, color = "text2", wrap = true, autoY = true, order = 2 })
+		local function refreshApi()
+			local name = ctx.exposeApi()
+			apiStatus.Text = if name
+				then ("켜짐 — _G.%s (명령창에서 print(select(2, _G.%s.help())) 로 목록 확인)"):format(name, name)
+				else "꺼짐"
+		end
+		UI.checkbox(apiSec, {
+			label = "_G에 API 노출 (스크립트 · 다른 플러그인 · AI 도구에서 사용)",
+			value = Store.pref("apiEnabled"),
+			order = 1,
+			onChange = function(v)
+				Store.setPref("apiEnabled", v)
+				refreshApi()
+			end,
+		})
+		local apiNameRow = UI.frame(apiSec, { Size = UDim2.new(1, 0, 0, 30), LayoutOrder = 3 })
+		local apiNameBox = UI.input(apiNameRow, {
+			placeholder = "AvatarStudio_akspp",
+			text = Store.pref("apiName"),
+			size = UDim2.new(1, -96, 1, 0),
+			textSize = 12,
+		})
+		UI.button(apiNameRow, {
+			text = "기본값",
+			kind = "secondary",
+			autoX = true,
+			size = UDim2.new(0, 0, 1, 0),
+			position = UDim2.new(1, 0, 0, 0),
+			anchor = Vector2.new(1, 0),
+			textSize = 12,
+			onClick = function()
+				apiNameBox.Text = "AvatarStudio_akspp"
+				Store.setPref("apiName", "AvatarStudio_akspp")
+				refreshApi()
+			end,
+		})
+		local apiNote = UI.label(apiSec, {
+			text = "속성 이름은 영문 · 숫자 · _ 만 (숫자로 시작 불가). 함수 설명: 저장소의 docs/API.md",
+			textSize = 11,
+			color = "text3",
+			wrap = true,
+			autoY = true,
+			order = 4,
+		})
+		apiNameBox.FocusLost:Connect(function()
+			local t = string.gsub(string.gsub(apiNameBox.Text, "^%s+", ""), "%s+$", "")
+			if not string.match(t, "^[%a_][%w_]*$") then
+				apiNote.TextColor3 = Theme.c("error")
+				apiNameBox.Text = Store.pref("apiName")
+				return
+			end
+			apiNote.TextColor3 = Theme.c("text3")
+			Store.setPref("apiName", t)
+			refreshApi()
+		end)
+		refreshApi()
+
+		local dataSec = UI.section(scroll, "저장 데이터", 9)
 		local MONO = Font.new("rbxasset://fonts/families/BuilderMono.json")
 		local KEY_COLORS = { main = "accent", index = "warn", outfits = "partial" }
 		local function kb(bytes: number): string
@@ -1786,7 +1846,7 @@ function Shop.mount(gui: GuiObject, ctx)
 			Store.save()
 		end)
 
-		local about = UI.section(scroll, "정보", 9)
+		local about = UI.section(scroll, "정보", 10)
 		UI.label(about, {
 			text = ("Avatar Studio v%s · MIT 라이선스. Roblox Corporation과 관계없는 비공식 플러그인이며, Roblox가 만들거나 승인·지원하지 않음. \"Roblox\"는 Roblox Corporation의 상표."):format(require(script.Parent.Version)),
 			textSize = 11,

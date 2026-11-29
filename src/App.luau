@@ -17,6 +17,7 @@ local Theme = require(script.Parent.Theme)
 local makeStore = require(script.Parent.Store)
 local makeHost = require(script.Parent.Host)
 local Lang = require(script.Parent.Lang)
+local Api = require(script.Parent.Api)
 
 return function(plugin, hostOpts)
 	local Store = makeStore(plugin)
@@ -286,6 +287,33 @@ return function(plugin, hostOpts)
 	main.start()
 
 	---------------------------------------------------------------------------
+	-- External API on _G (Settings > External API), for scripts, other plugins
+	-- and AI tools. See src/Api.luau and docs/API.md.
+	---------------------------------------------------------------------------
+	local api = Api.create(ctx)
+	ctx.api = api
+	local exposedAs: string? = nil
+	local function unexpose()
+		if exposedAs and _G[exposedAs] == api then
+			_G[exposedAs] = nil
+		end
+		exposedAs = nil
+	end
+	function ctx.exposeApi(): string?
+		unexpose()
+		local name = Store.pref("apiName")
+		if Store.pref("apiEnabled") and type(name) == "string" and string.match(name, "^[%a_][%w_]*$") then
+			_G[name] = api
+			exposedAs = name
+		end
+		return exposedAs
+	end
+	ctx.exposeApi()
+	pcall(function()
+		plugin.Unloading:Connect(unexpose)
+	end)
+
+	---------------------------------------------------------------------------
 	-- Toolbar
 	---------------------------------------------------------------------------
 	local toolbar = plugin:CreateToolbar("Avatar Studio")
@@ -343,6 +371,7 @@ return function(plugin, hostOpts)
 		ctx.quickBar.destroy()
 		host.destroy()
 		Rig.destroy()
+		unexpose()
 	end
 	pcall(function()
 		plugin.Unloading:Connect(destroy)

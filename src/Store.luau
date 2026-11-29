@@ -41,6 +41,8 @@ local DEFAULT_PREFS = {
 	language = "auto", -- auto | ko | en
 	webMode = "auto", -- roblox.com web APIs: auto (local relay, then proxy site) | proxy | off
 	proxyTemplate = "", -- proxy website URL template; "" = roproxy (see LocalRobloxRelay)
+	apiEnabled = true, -- expose the external API on _G
+	apiName = "AvatarStudio_akspp", -- _G key for the external API (see Api.DEFAULT_NAME)
 	relayPort = 0, -- 0 = scan 22600-22609
 	creatorId = 0, -- set when the creator came from an item page (user or group id)
 	creatorType = "", -- "User" | "Group"
