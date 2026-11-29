@@ -486,6 +486,9 @@ local EN: { [string]: string } = {
 	["꺼짐"] = "Off",
 	["_G에 API 노출 (스크립트 · 다른 플러그인 · AI 도구에서 사용)"] = "Expose the API on _G (for scripts, other plugins and AI tools)",
 	["속성 이름은 영문 · 숫자 · _ 만 (숫자로 시작 불가). 함수 설명: 저장소의 docs/API.md"] = "Letters, digits and _ only (can't start with a digit). Function reference: docs/API.md in the repository",
+	["결과 %d개 · 더 찾는 중..."] = "%d results · looking for more...",
+	["앞쪽 결과에는 조건에 맞는 아이템이 없음"] = "Nothing in the first results matches the filters",
+	["더 찾기"] = "Find more",
 }
 
 -- word-order changes that plain fragment replacement can't express

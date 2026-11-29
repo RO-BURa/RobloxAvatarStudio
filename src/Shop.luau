@@ -411,7 +411,7 @@ function Shop.mount(gui: GuiObject, ctx)
 			creatorId = creatorId,
 			creatorType = creatorType,
 			minPrice = Store.pref("minPrice"),
-			maxPrice = Store.pref("maxPrice"),
+			maxPrice = Store.pref("priceMax"),
 			freeOnly = Store.pref("freeOnly"),
 			includeOffsale = Store.pref("includeOffsale"),
 			excludeRoblox = mode == "community",
@@ -427,11 +427,11 @@ function Shop.mount(gui: GuiObject, ctx)
 		if Store.pref("freeOnly") then
 			return "무료"
 		end
-		local lo, hi = Store.pref("minPrice"), Store.pref("maxPrice")
-		if lo <= 0 and hi >= Catalog.PRICE_MAX then
+		local lo, hi = Store.pref("minPrice"), Store.pref("priceMax")
+		if lo <= 0 and not Catalog.hasMaxPrice(hi) then
 			return "전체"
 		end
-		return ("%d~%s"):format(lo, if hi >= Catalog.PRICE_MAX then "" else tostring(hi))
+		return ("%d~%s"):format(lo, if Catalog.hasMaxPrice(hi) then tostring(hi) else "")
 	end
 
 	local function creatorSummary(): string
@@ -503,7 +503,8 @@ function Shop.mount(gui: GuiObject, ctx)
 			max = Catalog.PRICE_MAX,
 			step = 5,
 			low = Store.pref("minPrice"),
-			high = Store.pref("maxPrice"),
+			-- typed prices above the slider range sit at its top end
+			high = if Catalog.hasMaxPrice(Store.pref("priceMax")) then math.min(Store.pref("priceMax"), Catalog.PRICE_MAX) else Catalog.PRICE_MAX,
 			order = 1,
 			onChange = function(lo, hi)
 				minBox.Text = tostring(lo)
@@ -511,27 +512,31 @@ function Shop.mount(gui: GuiObject, ctx)
 			end,
 			onCommit = function(lo, hi)
 				Store.setPref("minPrice", lo)
-				Store.setPref("maxPrice", hi)
+				Store.setPref("priceMax", if hi >= Catalog.PRICE_MAX then Catalog.NO_LIMIT else hi)
 				onChange()
 			end,
 		})
 		local boxes = UI.frame(holder, { Size = UDim2.new(1, 0, 0, 32), LayoutOrder = 2 })
 		minBox, minHolder = UI.input(boxes, { text = tostring(Store.pref("minPrice")), size = UDim2.new(0.5, -6, 1, 0), icon = "robux" })
 		maxBox, maxHolder = UI.input(boxes, {
-			text = if Store.pref("maxPrice") >= Catalog.PRICE_MAX then "제한 없음" else tostring(Store.pref("maxPrice")),
+			text = if Catalog.hasMaxPrice(Store.pref("priceMax")) then tostring(Store.pref("priceMax")) else "제한 없음",
 			size = UDim2.new(0.5, -6, 1, 0),
 			position = UDim2.new(0.5, 6, 0, 0),
 			icon = "robux",
 		})
 		local function fromBoxes()
-			local lo = math.clamp(tonumber(minBox.Text) or 0, 0, Catalog.PRICE_MAX)
-			local hi = math.clamp(tonumber(maxBox.Text) or Catalog.PRICE_MAX, lo, Catalog.PRICE_MAX)
-			if lo ~= Store.pref("minPrice") or hi ~= Store.pref("maxPrice") then
+			-- typed values aren't limited to the slider range; an empty / non-number max = no limit
+			local lo = math.clamp(math.floor(tonumber(minBox.Text) or 0), 0, Catalog.PRICE_TYPED_MAX)
+			local typedMax = tonumber(maxBox.Text)
+			local hi = if typedMax then math.clamp(math.floor(typedMax), lo, Catalog.PRICE_TYPED_MAX) else Catalog.NO_LIMIT
+			minBox.Text = tostring(lo)
+			maxBox.Text = if Catalog.hasMaxPrice(hi) then tostring(hi) else "제한 없음"
+			if lo ~= Store.pref("minPrice") or hi ~= Store.pref("priceMax") then
 				Store.setPref("minPrice", lo)
-				Store.setPref("maxPrice", hi)
+				Store.setPref("priceMax", hi)
 				onChange()
 			end
-			range.set(lo, hi)
+			range.set(math.min(lo, Catalog.PRICE_MAX), if Catalog.hasMaxPrice(hi) then math.min(hi, Catalog.PRICE_MAX) else Catalog.PRICE_MAX)
 		end
 		minBox.FocusLost:Connect(fromBoxes)
 		maxBox.FocusLost:Connect(fromBoxes)
@@ -710,6 +715,21 @@ function Shop.mount(gui: GuiObject, ctx)
 		local grid = makeGrid(scroll, 6)
 		local emptyLabel = UI.label(scroll, { text = "", textSize = 13, color = "text3", wrap = true, autoY = true, order = 7, align = Enum.TextXAlignment.Center })
 		emptyLabel.Visible = false
+		local fillView -- defined below
+		-- shown when 12 pages in a row had nothing matching the filters
+		local moreButton = UI.button(scroll, {
+			text = "더 찾기",
+			icon = "magnifying-glass",
+			kind = "secondary",
+			autoX = true,
+			size = UDim2.new(0, 0, 0, 30),
+			textSize = 13,
+			order = 8,
+			onClick = function()
+				fillView(true)
+			end,
+		})
+		moreButton.inst.Visible = false
 
 		local count = 0
 		local cardMode = if view.kind == "list" and view.source == "wearing" then "remove" else "detail"
@@ -785,26 +805,50 @@ function Shop.mount(gui: GuiObject, ctx)
 			pager = p
 			add(p.items)
 			countLabel.Text = ("결과 %d%s개"):format(count, if p.finished then "" else "+") .. (if p.source == "web" then " · 판매 중지 포함" else "")
-			if count == 0 then
-				setEmpty("결과 없음 — 필터를 바꿔보세요")
-			end
+			fillView()
 		end)
-		conn(scroll:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
-			if loading or not pager or pager.finished or my ~= viewToken then
-				return
-			end
-			if scroll.CanvasPosition.Y + scroll.AbsoluteWindowSize.Y < scroll.AbsoluteCanvasSize.Y - 300 then
+		local function nearBottom(): boolean
+			return scroll.CanvasPosition.Y + scroll.AbsoluteWindowSize.Y >= scroll.AbsoluteCanvasSize.Y - 300
+		end
+		-- Load the next page. Filters applied here (price, type) can leave a page
+		-- empty, so keep loading while the list doesn't reach past the bottom of the
+		-- view (no scrolling happens then) — up to 12 pages in a row.
+		function fillView(force: boolean?)
+			if loading or not pager or my ~= viewToken then
 				return
 			end
 			loading = true
+			moreButton.inst.Visible = false
 			task.spawn(function()
-				local items = pager.nextPage()
-				if my == viewToken and items then
-					add(items)
+				local loads = 0
+				while not pager.finished and (nearBottom() or (force and loads == 0)) and loads < 12 and my == viewToken do
+					loads += 1
+					countLabel.Text = ("결과 %d개 · 더 찾는 중..."):format(count)
+					local items = pager.nextPage()
+					if my ~= viewToken then
+						return
+					end
+					if items then
+						add(items)
+					end
+					task.wait() -- let the grid update its size
+				end
+				if my == viewToken then
 					countLabel.Text = ("결과 %d%s개"):format(count, if pager.finished then "" else "+") .. (if pager.source == "web" then " · 판매 중지 포함" else "")
+					emptyLabel.Visible = false
+					if count == 0 then
+						setEmpty(if pager.finished then "결과 없음 — 필터를 바꿔보세요" else "앞쪽 결과에는 조건에 맞는 아이템이 없음")
+					end
+					-- stopped early with nothing (or too little) to scroll: offer to keep going
+					moreButton.inst.Visible = not pager.finished and nearBottom()
 				end
 				loading = false
 			end)
+		end
+		conn(scroll:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
+			if nearBottom() then
+				fillView()
+			end
 		end))
 	end
 
