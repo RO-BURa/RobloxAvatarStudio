@@ -1,0 +1,7 @@
+build/
+*.rbxm
+*.rbxmx
+Packages/
+wally.lock
+sourcemap.json
+node_modules/
