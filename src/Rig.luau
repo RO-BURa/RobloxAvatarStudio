@@ -549,6 +549,7 @@ function Rig.destroy()
 		c:Disconnect()
 	end
 	table.clear(connections)
+	Rig.destroyBuildWorld()
 end
 
 -------------------------------------------------------------------------------
@@ -557,6 +558,7 @@ end
 local pending = nil
 local forceReset = false
 local applyCore -- defined below Rig.apply
+local putExtras -- defined with the custom accessories below
 local CUSTOM_ATTR = "AS_Custom"
 Rig.CUSTOM_ATTR = CUSTOM_ATTR
 local working: HumanoidDescription? = nil -- latest intended look while applies are in flight
@@ -574,7 +576,9 @@ local function setBusy(v: boolean)
 	Rig.busyChanged:Fire(v)
 end
 
-function Rig.apply(desc: HumanoidDescription, label: string?): (boolean, string?)
+-- extras: custom accessories / tools to put on in the same undo step
+-- (replacing the rig's current ones), e.g. when applying a saved avatar.
+function Rig.apply(desc: HumanoidDescription, label: string?, extras: { Instance }?): (boolean, string?)
 	local model = Rig.target
 	local h = Rig.humanoid()
 	if not model or not h then
@@ -582,7 +586,7 @@ function Rig.apply(desc: HumanoidDescription, label: string?): (boolean, string?
 	end
 	working = desc:Clone()
 	if Rig.busy then
-		pending = { desc = desc, label = label, model = model }
+		pending = { desc = desc, label = label, model = model, extras = extras }
 		Rig.changed:Fire()
 		return true
 	end
@@ -592,6 +596,9 @@ function Rig.apply(desc: HumanoidDescription, label: string?): (boolean, string?
 	local okCore, ok, err = pcall(applyCore, model, h, desc, forceReset)
 	if not okCore then
 		ok, err = false, ok
+	end
+	if ok and extras then
+		pcall(putExtras, model, extras, true)
 	end
 	forceReset = false
 	if recording then
@@ -605,7 +612,7 @@ function Rig.apply(desc: HumanoidDescription, label: string?): (boolean, string?
 	if p and p.model == Rig.target then
 		-- apply the newest queued look right away (stay busy so edits keep stacking)
 		Rig.busy = false
-		task.spawn(Rig.apply, p.desc, p.label)
+		task.spawn(Rig.apply, p.desc, p.label, p.extras)
 		return ok, if ok then nil else tostring(err)
 	end
 	working = nil
@@ -886,6 +893,30 @@ function Rig.bundleInfo(bundleId: number)
 	return info
 end
 
+-- Hidden world for assembling preview models (see Rig.previewModel).
+local buildGui: ScreenGui? = nil
+function Rig.buildWorld(): WorldModel
+	if not buildGui or not buildGui.Parent then
+		local sg = Instance.new("ScreenGui")
+		sg.Name = "AvatarStudio_Build"
+		sg.Enabled = false
+		local vp = Instance.new("ViewportFrame")
+		vp.Parent = sg
+		local wm = Instance.new("WorldModel")
+		wm.Parent = vp
+		sg.Parent = game:GetService("CoreGui")
+		buildGui = sg
+	end
+	return (buildGui :: ScreenGui):FindFirstChildOfClass("ViewportFrame"):FindFirstChildOfClass("WorldModel") :: WorldModel
+end
+
+function Rig.destroyBuildWorld()
+	if buildGui then
+		buildGui:Destroy()
+		buildGui = nil
+	end
+end
+
 -- Model of baseDesc wearing item (for previews). Not parented.
 function Rig.previewModel(baseDesc: HumanoidDescription, item, rigType: string?, extras: { Instance }?): Model
 	-- whole-model save (non-standard rig): show the real body
@@ -916,16 +947,17 @@ function Rig.previewModel(baseDesc: HumanoidDescription, item, rigType: string?,
 	end
 	local model = Players:CreateHumanoidModelFromDescriptionAsync(desc, if rigType == "R6" then Enum.HumanoidRigType.R6 else Enum.HumanoidRigType.R15)
 	-- Accessories (layered clothing especially) only get attached once the rig
-	-- is in the world, so assemble it under the camera for a frame, far away,
-	-- inside a cancelled recording so it never lands in undo history.
+	-- is in a world, so assemble it for a frame in a WorldModel under CoreGui:
+	-- outside undo history and Explorer. (It used to be the workspace camera
+	-- inside a cancelled recording; that recording blocked real edits made in
+	-- the same moment from being recorded, and Explorer flickered.)
 	model:PivotTo(CFrame.new(0, -10000, 0))
 	local hrp = model:FindFirstChild("HumanoidRootPart") :: BasePart?
 	if hrp then
 		hrp.Anchored = true
 	end
-	local recording = ChangeHistoryService:TryBeginRecording("Avatar preview")
 	local okBuild, assembledOrErr = pcall(function()
-		model.Parent = workspace.CurrentCamera
+		model.Parent = Rig.buildWorld()
 		if extras and #extras > 0 then
 			local humanoid = model:FindFirstChildOfClass("Humanoid")
 			for _, inst in extras do
@@ -941,11 +973,7 @@ function Rig.previewModel(baseDesc: HumanoidDescription, item, rigType: string?,
 		task.wait()
 		return model:Clone()
 	end)
-	-- always undo the temporary parenting and close the recording, even on error
 	model:Destroy()
-	if recording then
-		ChangeHistoryService:FinishRecording(recording, Enum.FinishRecordingOperation.Cancel)
-	end
 	if not okBuild then
 		error(assembledOrErr, 0)
 	end
@@ -1774,13 +1802,14 @@ function Rig.stripScripts(instances: { Instance }): { Instance }
 	return out
 end
 
--- Put saved extras onto a rig. replace: remove the rig's current customs/tools first.
-function Rig.applyExtras(model: Model?, instances: { Instance }, replace: boolean)
-	local humanoid = model and model:FindFirstChildOfClass("Humanoid")
-	if not humanoid or (#instances == 0 and not replace) then
+-- Put saved extras onto a rig (no undo recording of its own).
+-- replace: remove the rig's current customs/tools first.
+function putExtras(model: Model, instances: { Instance }, replace: boolean)
+	local humanoid = model:FindFirstChildOfClass("Humanoid")
+	if not humanoid then
 		return
 	end
-	record("Apply custom items", function()
+	do
 		if replace then
 			for _, a in Rig.customAccessories(model) do
 				a.Parent = nil
@@ -1801,6 +1830,15 @@ function Rig.applyExtras(model: Model?, instances: { Instance }, replace: boolea
 				pcall(humanoid.EquipTool, humanoid, copy)
 			end
 		end
+	end
+end
+
+function Rig.applyExtras(model: Model?, instances: { Instance }, replace: boolean)
+	if not model or not model:FindFirstChildOfClass("Humanoid") or (#instances == 0 and not replace) then
+		return
+	end
+	record("Apply custom items", function()
+		putExtras(model :: Model, instances, replace)
 	end)
 	Rig.changed:Fire()
 end

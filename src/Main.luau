@@ -140,6 +140,45 @@ function Main.mount(gui: GuiObject, ctx)
 		return row, titleButton
 	end
 
+	-- Footer of every page: target rig name on the left, "+" (new rig) on the
+	-- right, status messages in between. Returns the status object.
+	function ctx.rigFooter(footer: GuiObject, pageRoot: GuiObject)
+		local Rig = ctx.Rig
+		UI.icon(footer, { name = "person-standing", size = 16, color = "text2", position = UDim2.new(0, 0, 0.5, -8) })
+		local label = UI.label(footer, { text = "", textSize = 13, rich = true, position = UDim2.fromOffset(22, 0), size = UDim2.new(0.5, -22, 1, 0) })
+		local status = UI.status(footer, {
+			Position = UDim2.new(0.5, 0, 0, 0),
+			Size = UDim2.new(0.5, -34, 1, 0),
+			TextXAlignment = Enum.TextXAlignment.Right,
+		})
+		UI.iconButton(footer, {
+			icon = "plus-small",
+			size = 26,
+			position = UDim2.new(1, 0, 0.5, 0),
+			anchor = Vector2.new(1, 0.5),
+			tooltip = "새 리그 만들기",
+			onClick = function()
+				ctx.newRig(pageRoot)
+			end,
+		})
+		local function update()
+			local model = Rig.target
+			if model then
+				local extra = #Rig.allTargets() - 1
+				label.Text = ("<b>%s</b>  <font transparency=\"0.35\">%s%s</font>"):format(
+					model.Name:gsub("[<>&]", ""),
+					Rig.rigType(),
+					if extra > 0 then ("  +%d"):format(extra) else ""
+				)
+			else
+				label.Text = "<font transparency=\"0.3\">리그를 선택하세요</font>"
+			end
+		end
+		Rig.changed:Connect(update)
+		update()
+		return status
+	end
+
 	-- side menu (slides in; closes only on the dark backdrop) -----------------
 	function ctx.openMenu()
 		local d = UI.drawer(root, 240)

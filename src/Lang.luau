@@ -512,6 +512,9 @@ local EN: { [string]: string } = {
 	["커스텀 아이템 데이터를 읽지 못함 (손상됐거나 너무 큼) — 옷·장신구만 불러옴"] = "Couldn't read the custom item data (damaged or too large) — loaded clothing and accessories only",
 	["파일이 너무 큼 (%d MB 넘음)"] = "File too large (over %d MB)",
 	["리그에서 재생 (반복)"] = "Play on rig (loop)",
+	["둘러보기"] = "Browse",
+	["불러오지 못함: "] = "Couldn't load: ",
+	["%d개 · 끝"] = "%d items · end",
 }
 
 -- word-order changes that plain fragment replacement can't express

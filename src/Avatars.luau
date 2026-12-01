@@ -115,8 +115,8 @@ function Avatars.mount(gui: GuiObject, ctx)
 	UI.list(scroll, 18)
 
 	local footer = UI.box(root, "titlebar", { Size = UDim2.new(1, 0, 0, 28), Position = UDim2.new(0, 0, 1, -28) })
-	UI.padding(footer, 12, 12, 0, 0)
-	local status = UI.status(footer, { Size = UDim2.fromScale(1, 1) })
+	UI.padding(footer, 10, 6, 0, 0)
+	local status = ctx.rigFooter(footer, root)
 
 	local renderSaved -- forward
 
@@ -356,7 +356,8 @@ function Avatars.mount(gui: GuiObject, ctx)
 	local creations = UI.frame(importSec, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 4, Visible = false })
 	UI.list(creations, 6)
 	local creationsTitle = UI.label(creations, { text = "", weight = "Bold", textSize = 13, order = 1 })
-	local strip = UI.scroll(creations, { Size = UDim2.new(1, 0, 0, 118), LayoutOrder = 2 })
+	local strip = UI.scroll(creations, { Size = UDim2.new(1, 0, 0, 124), LayoutOrder = 2 })
+	UI.padding(strip, 3, 3, 3, 3) -- the hover outline sits on the tile edge
 	strip.ScrollingDirection = Enum.ScrollingDirection.X
 	strip.AutomaticCanvasSize = Enum.AutomaticSize.X
 	strip.CanvasSize = UDim2.new()
@@ -385,7 +386,9 @@ function Avatars.mount(gui: GuiObject, ctx)
 		creationsToken += 1
 		creations.Visible = false
 		UI.clear(strip)
-		UI.list(strip, 8, true)
+		if not strip:FindFirstChildOfClass("UIListLayout") then
+			UI.list(strip, 8, true)
+		end
 	end
 	local function showCreations(userId: number, username: string)
 		hideCreations()
@@ -848,8 +851,12 @@ function Avatars.mount(gui: GuiObject, ctx)
 		local g = UI.frame(sec, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 2 })
 		local layout = UI.new("UIGridLayout", { CellSize = UDim2.new(0.5, -5, 0, 200), CellPadding = UDim2.fromOffset(10, 10), SortOrder = Enum.SortOrder.LayoutOrder, Parent = g })
 		local function fit()
-			local cols = math.max(2, math.floor((g.AbsoluteSize.X + 10) / 150))
-			layout.CellSize = UDim2.new(1 / cols, -10 * (cols - 1) / cols, 0, 200)
+			local w = g.AbsoluteSize.X
+			if w <= 0 then
+				return
+			end
+			local cols = math.max(2, math.floor((w + 10) / 150))
+			layout.CellSize = UDim2.fromOffset(math.floor((w - 10 * (cols - 1)) / cols), 200)
 		end
 		g:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
 		task.defer(fit)
@@ -1087,10 +1094,14 @@ function Avatars.mount(gui: GuiObject, ctx)
 					return
 				end
 				task.spawn(function()
-					local ok, err = Rig.apply(getDesc(), "Apply avatar")
-					if ok then
-						Rig.applyExtras(Rig.target, Rig.unpackExtras(getExtras()), true)
+					-- look + custom items in one undo step (no whole-model body: that's for "new rig")
+					local list = {}
+					for _, inst in Rig.unpackExtras(getExtras()) do
+						if not Rig.bodyOf({ inst }) then
+							table.insert(list, inst)
+						end
 					end
+					local ok, err = Rig.apply(getDesc(), "Apply avatar", list)
 					status.set(if ok then "적용했음: " .. name else "실패: " .. tostring(err), if ok then "ok" else "error", 3)
 				end)
 			end },

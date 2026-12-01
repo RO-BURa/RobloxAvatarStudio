@@ -331,11 +331,17 @@ function QuickBar.mount(host, ctx)
 	end
 
 	local history = group(6)
+	-- not while a look is still being applied: that step isn't recorded yet,
+	-- so undo would hit the one before it and the apply would land on top
 	act(history, 1, "arrow-spin-counter-clockwise", "되돌리기 (Ctrl+Z)", function()
-		pcall(ChangeHistoryService.Undo, ChangeHistoryService)
+		if not Rig.busy then
+			pcall(ChangeHistoryService.Undo, ChangeHistoryService)
+		end
 	end)
 	act(history, 2, "arrow-spin-clockwise", "다시 실행 (Ctrl+Y)", function()
-		pcall(ChangeHistoryService.Redo, ChangeHistoryService)
+		if not Rig.busy then
+			pcall(ChangeHistoryService.Redo, ChangeHistoryService)
+		end
 	end)
 
 	local collapse

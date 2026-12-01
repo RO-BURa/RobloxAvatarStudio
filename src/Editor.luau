@@ -232,8 +232,8 @@ function Editor.mount(gui: GuiObject, ctx)
 	end
 
 	local footer = UI.box(root, "titlebar", { Size = UDim2.new(1, 0, 0, FOOTER_H), Position = UDim2.new(0, 0, 1, -FOOTER_H) })
-	UI.padding(footer, 12, 12, 0, 0)
-	status = UI.status(footer, { Size = UDim2.fromScale(1, 1) })
+	UI.padding(footer, 10, 6, 0, 0)
+	status = ctx.rigFooter(footer, root)
 
 	local function needRig(): boolean
 		if not Rig.target then

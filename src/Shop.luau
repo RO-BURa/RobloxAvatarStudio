@@ -57,23 +57,7 @@ function Shop.mount(gui: GuiObject, ctx)
 	})
 	local footer = UI.box(root, "titlebar", { Size = UDim2.new(1, 0, 0, FOOTER_H), Position = UDim2.new(0, 0, 1, -FOOTER_H) })
 	UI.padding(footer, 10, 6, 0, 0)
-	UI.icon(footer, { name = "person-standing", size = 16, color = "text2", position = UDim2.new(0, 0, 0.5, -8) })
-	local targetLabel = UI.label(footer, { text = "", textSize = 13, rich = true, position = UDim2.fromOffset(22, 0), size = UDim2.new(0.5, -22, 1, 0) })
-	local status = UI.status(footer, {
-		Position = UDim2.new(0.5, 0, 0, 0),
-		Size = UDim2.new(0.5, -34, 1, 0),
-		TextXAlignment = Enum.TextXAlignment.Right,
-	})
-	UI.iconButton(footer, {
-		icon = "plus-small",
-		size = 26,
-		position = UDim2.new(1, 0, 0.5, 0),
-		anchor = Vector2.new(1, 0.5),
-		tooltip = "새 리그 만들기",
-		onClick = function()
-			ctx.newRig(root)
-		end,
-	})
+	local status = ctx.rigFooter(footer, root)
 	ctx.shopStatus = status
 
 	---------------------------------------------------------------------------
@@ -903,21 +887,38 @@ function Shop.mount(gui: GuiObject, ctx)
 			end)
 		end
 
+		-- one row per section: a page of results is fetched once, and the row
+		-- shows as many as fit across (refilled when the window is resized)
 		local function row(order, titleText, onLink, fetch)
 			local sec = UI.section(scroll, nil, order)
 			UI.sectionHeader(sec, { title = titleText, linkText = "모두 보기", onLink = onLink, order = 0 })
 			local grid, cols = makeGrid(sec, 1)
 			local holder = UI.label(sec, { text = "불러오는 중...", textSize = 12, color = "text3", order = 2 })
+			local items, shown = nil, 0
+			local function fill()
+				if not items or my ~= viewToken then
+					return
+				end
+				local want = math.min(cols(), #items)
+				if want == shown then
+					return
+				end
+				UI.clear(grid)
+				for i = 1, want do
+					makeCard(grid, items[i], i)
+				end
+				shown = want
+				refreshEquipped()
+			end
+			conn(grid:GetPropertyChangedSignal("AbsoluteSize"):Connect(fill))
 			task.spawn(function()
-				local items = fetch()
+				local got = fetch()
 				if my ~= viewToken then
 					return
 				end
 				holder:Destroy()
-				for i = 1, math.min(cols(), #items) do
-					makeCard(grid, items[i], i)
-				end
-				refreshEquipped()
+				items = got
+				fill()
 				warmBundles(items)
 				if #items == 0 then
 					UI.label(sec, { text = "아이템 없음", textSize = 12, color = "text3", order = 3 })
@@ -947,6 +948,97 @@ function Shop.mount(gui: GuiObject, ctx)
 			end)
 			order += 1
 		end
+
+		-- below the rows: everything, page after page, like an empty search
+		-- (current filters apply; the sort can be changed right here)
+		local feed = UI.section(scroll, nil, order + 1)
+		local feedHead = UI.frame(feed, { Size = UDim2.new(1, 0, 0, 28), LayoutOrder = 0 })
+		UI.label(feedHead, { text = "둘러보기", weight = "Bold", textSize = 15, size = UDim2.new(1, -170, 1, 0) })
+		local startFeed -- forward
+		local sortButton
+		sortButton = UI.button(feedHead, {
+			text = "",
+			iconRight = "chevron-small-down",
+			kind = "secondary",
+			autoX = true,
+			size = UDim2.new(0, 0, 1, 0),
+			position = UDim2.new(1, 0, 0, 0),
+			anchor = Vector2.new(1, 0),
+			textSize = 13,
+			onClick = function()
+				local pop = UI.popover(root, sortButton.inst, { width = 240 })
+				sortSection(pop.panel, 1, function()
+					pop.close()
+					startFeed()
+				end)
+			end,
+		})
+		local feedGrid = makeGrid(feed, 1)
+		local feedStatus = UI.label(feed, { text = "", textSize = 12, color = "text3", order = 2 })
+		local feedToken, feedPager, feedLoading, feedCount = 0, nil, false, 0
+		local function nearBottom(): boolean
+			return scroll.CanvasPosition.Y + scroll.AbsoluteWindowSize.Y >= scroll.AbsoluteCanvasSize.Y - 300
+		end
+		local function feedMore()
+			if feedLoading or my ~= viewToken or (feedPager and feedPager.finished) then
+				return
+			end
+			feedLoading = true
+			local myF = feedToken
+			task.spawn(function()
+				local loads = 0
+				while nearBottom() and loads < 12 and my == viewToken and myF == feedToken do
+					loads += 1
+					feedStatus.Text = "불러오는 중..."
+					local items
+					if not feedPager then
+						local p, err = Catalog.search(currentSpec({ keyword = "" }))
+						if myF ~= feedToken then
+							break
+						end
+						if not p then
+							feedStatus.Text = "불러오지 못함: " .. tostring(err)
+							break
+						end
+						feedPager = p
+						items = p.items
+					else
+						items = feedPager.nextPage()
+					end
+					if my ~= viewToken or myF ~= feedToken then
+						break
+					end
+					for _, item in items or {} do
+						feedCount += 1
+						makeCard(feedGrid, item, feedCount)
+					end
+					refreshEquipped()
+					warmBundles(items or {})
+					feedStatus.Text = if feedPager.finished then ("%d개 · 끝"):format(feedCount) else ""
+					if feedPager.finished then
+						break
+					end
+					task.wait() -- let the grid grow before checking again
+				end
+				if myF == feedToken then
+					feedLoading = false
+				end
+			end)
+		end
+		function startFeed()
+			feedToken += 1
+			feedPager, feedLoading, feedCount = nil, false, 0
+			UI.clear(feedGrid)
+			feedStatus.Text = ""
+			sortButton.setText("정렬: " .. Catalog.sortLabel(Store.pref("sort")))
+			feedMore()
+		end
+		conn(scroll:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
+			if nearBottom() then
+				feedMore()
+			end
+		end))
+		startFeed() -- loads only once the bottom is in view
 	end
 
 	-- Item page ------------------------------------------------------------
@@ -2164,17 +2256,6 @@ function Shop.mount(gui: GuiObject, ctx)
 	-- Target / state wiring
 	---------------------------------------------------------------------------
 	local function updateTarget()
-		local model = Rig.target
-		if model then
-			local extra = #Rig.allTargets() - 1
-			targetLabel.Text = ("<b>%s</b>  <font transparency=\"0.35\">%s%s</font>"):format(
-				model.Name:gsub("[<>&]", ""),
-				Rig.rigType(),
-				if extra > 0 then ("  +%d"):format(extra) else ""
-			)
-		else
-			targetLabel.Text = "<font transparency=\"0.3\">리그를 선택하세요</font>"
-		end
 		refreshEquipped()
 		if currentView and currentView.kind == "list" and currentView.source == "wearing" then
 			render(currentView)

@@ -376,12 +376,9 @@ function Api.create(ctx)
 			error(("no saved avatar named %s"):format(tostring(nameOrId)), 0)
 		end
 		local model = useRig(opts.rig)
-		local ok, err = Rig.apply(desc, "Apply avatar (API)")
+		local ok, err = Rig.apply(desc, "Apply avatar (API)", if extras then Rig.unpackExtras(extras) else nil)
 		if not ok then
 			return false, err
-		end
-		if extras then
-			Rig.applyExtras(model, Rig.unpackExtras(extras), true)
 		end
 		return true, model
 	end)
@@ -411,16 +408,13 @@ function Api.create(ctx)
 		local desc = Rig.deserialize(got.data)
 		if opts.apply ~= false then
 			local model = useRig(opts.rig)
-			local ok, applyErr = Rig.apply(desc:Clone(), "Import code (API)")
+			local list = if got.extras then Rig.unpackExtras(got.extras) else nil
+			if list and opts.keepScripts ~= true then
+				list = Rig.stripScripts(list)
+			end
+			local ok, applyErr = Rig.apply(desc:Clone(), "Import code (API)", list)
 			if not ok then
 				return false, applyErr
-			end
-			if got.extras then
-				local list = Rig.unpackExtras(got.extras)
-				if opts.keepScripts ~= true then
-					list = Rig.stripScripts(list)
-				end
-				Rig.applyExtras(model, list, true)
 			end
 		end
 		return true, { description = desc, name = got.name }
