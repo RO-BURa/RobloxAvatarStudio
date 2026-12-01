@@ -80,10 +80,16 @@ function Preview.new(parent: Instance, opts)
 	-- The wheel zooms only after the mouse has actually moved over the preview:
 	-- scrolling the page past a preview under a resting cursor keeps scrolling
 	-- the page instead of getting caught by it.
+	-- (a few pixels of movement, so a hand resting on the mouse while scrolling
+	-- doesn't count)
+	local ARM_DISTANCE = 6
 	local armed = false
+	local firstPos: Vector2? = nil
 	input.InputChanged:Connect(function(io)
 		if io.UserInputType == Enum.UserInputType.MouseMovement then
-			if not armed then
+			local pos = Vector2.new(io.Position.X, io.Position.Y)
+			firstPos = firstPos or pos
+			if not armed and (pos - (firstPos :: Vector2)).Magnitude >= ARM_DISTANCE then
 				armed = true
 				if opts.scrollParent then
 					opts.scrollParent.ScrollingEnabled = false
@@ -96,6 +102,7 @@ function Preview.new(parent: Instance, opts)
 	end)
 	input.MouseLeave:Connect(function()
 		armed = false
+		firstPos = nil
 		if opts.scrollParent then
 			opts.scrollParent.ScrollingEnabled = true
 		end

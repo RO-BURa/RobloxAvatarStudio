@@ -46,4 +46,8 @@ jobs:
 
           Unofficial; not affiliated with Roblox Corporation. MIT license.
           EOF
-          gh release create "$GITHUB_REF_NAME" AvatarStudio.rbxm --title "Avatar Studio $GITHUB_REF_NAME" --notes-file notes.md --generate-notes
+          # the annotated tag message (what changed) goes above the install notes
+          git fetch --force --tags origin
+          git tag -l --format="%(contents)" "$GITHUB_REF_NAME" > tag.md
+          cat tag.md notes.md > release.md
+          gh release create "$GITHUB_REF_NAME" AvatarStudio.rbxm --title "Avatar Studio $GITHUB_REF_NAME" --notes-file release.md --generate-notes
