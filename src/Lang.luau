@@ -525,6 +525,7 @@ local EN: { [string]: string } = {
 	["더블클릭: 스크립트 보기 (실행되지 않음)"] = "Double-click: view the script (it does not run)",
 	["너무 많아서 일부만 표시 — 접어서 보세요"] = "Too many to show all — collapse some",
 	["스크립트는 더블클릭해서 볼 수 있음"] = "Double-click a script to view it",
+	["캐릭터"] = "Characters",
 }
 
 -- word-order changes that plain fragment replacement can't express

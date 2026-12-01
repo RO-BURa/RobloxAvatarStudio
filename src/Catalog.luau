@@ -80,7 +80,7 @@ Catalog.CATEGORIES = {
 		icon = "person-standing",
 		bundles = { "BodyParts" },
 		subs = {
-			{ id = "bodyall", label = "몸 번들", bundles = { "BodyParts" } },
+			{ id = "bodyall", label = "캐릭터", bundles = { "BodyParts" } },
 			-- single body parts are only sold inside bundles, so they need IncludeOffSale
 			{ id = "bhead", label = "머리", assets = { "DynamicHead" }, offsale = true, defaultSort = "MostFavorited" },
 			{ id = "btorso", label = "몸통", assets = { "Torso" }, offsale = true, defaultSort = "MostFavorited" },

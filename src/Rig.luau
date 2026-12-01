@@ -917,6 +917,37 @@ function Rig.destroyBuildWorld()
 	end
 end
 
+-- Put a tool in the rig's right hand without Humanoid:EquipTool (which does
+-- nothing outside Workspace, e.g. in the preview's hidden world): every part of
+-- the tool is moved so the handle sits in the grip, and a RightGrip weld is
+-- added like a real equip.
+local function holdTool(model: Model, tool: Tool)
+	local handle = tool:FindFirstChild("Handle")
+	local hand = model:FindFirstChild("RightHand") or model:FindFirstChild("Right Arm")
+	if not (handle and handle:IsA("BasePart") and hand and hand:IsA("BasePart")) then
+		return
+	end
+	if model:FindFirstChild("RightGrip", true) then
+		return -- already equipped
+	end
+	local gripAtt = hand:FindFirstChild("RightGripAttachment")
+	local c0 = if gripAtt and gripAtt:IsA("Attachment") then gripAtt.CFrame else CFrame.new(0, -1, 0, 1, 0, -0, 0, 0, 1, 0, -1, 0)
+	local target = hand.CFrame * c0 * tool.Grip:Inverse()
+	local delta = target * handle.CFrame:Inverse()
+	for _, p in tool:GetDescendants() do
+		if p:IsA("BasePart") then
+			p.CFrame = delta * p.CFrame
+		end
+	end
+	local weld = Instance.new("Weld")
+	weld.Name = "RightGrip"
+	weld.Part0 = hand
+	weld.Part1 = handle
+	weld.C0 = c0
+	weld.C1 = tool.Grip
+	weld.Parent = hand
+end
+
 -- Model of baseDesc wearing item (for previews). Not parented.
 function Rig.previewModel(baseDesc: HumanoidDescription, item, rigType: string?, extras: { Instance }?): Model
 	-- whole-model save (non-standard rig): show the real body
@@ -967,6 +998,7 @@ function Rig.previewModel(baseDesc: HumanoidDescription, item, rigType: string?,
 				elseif copy:IsA("Tool") and humanoid then
 					copy.Parent = model
 					pcall(humanoid.EquipTool, humanoid, copy)
+					holdTool(model, copy)
 				end
 			end
 		end
