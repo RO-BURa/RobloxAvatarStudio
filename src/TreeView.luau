@@ -4,6 +4,7 @@
 local UI = require(script.Parent.UI)
 local Theme = require(script.Parent.Theme)
 local Lang = require(script.Parent.Lang)
+local Util = require(script.Parent.Util)
 
 local TreeView = {}
 
@@ -51,7 +52,7 @@ function TreeView.show(root: GuiObject, ctx, instances: { Instance }, title: str
 		if not ok then
 			return
 		end
-		local header = Lang.t("--[[ Avatar Studio: %s (%s) · 미리보기 전용, 실행되지 않으며 탭을 닫으면 지워집니다 ]]\n"):format(inst:GetFullName(), inst.ClassName)
+		local header = Lang.t("--[[ Avatar Studio: %s (%s) · 미리보기 전용, 실행되지 않으며 탭을 닫으면 지워집니다 ]]\n"):format(Util.commentSafe(string.sub(inst:GetFullName(), 1, 200)), inst.ClassName)
 		ctx.openTempScript("AvatarStudio_Preview_" .. string.gsub(inst.Name, "[^%w_]", "_"), header .. tostring(source), nil, inst.ClassName)
 	end
 
@@ -96,7 +97,7 @@ function TreeView.show(root: GuiObject, ctx, instances: { Instance }, title: str
 			end
 			UI.label(row, {
 				text = ("%s  <font transparency=\"0.45\">%s%s</font>"):format(
-					escape(inst.Name),
+					escape(string.sub(inst.Name, 1, 120)),
 					inst.ClassName,
 					if #kids > 0 and not expanded[inst] then (" · %d"):format(#kids) else ""
 				),

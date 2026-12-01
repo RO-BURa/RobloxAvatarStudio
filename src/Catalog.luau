@@ -266,7 +266,7 @@ local function creatorOf(spec)
 			creatorIdCache[key] = { id, "User" }
 		else
 			local okG, body = Util.pcallRetry(Relay.get, "https://groups.roblox.com/v1/groups/search/lookup?groupName=" .. HttpService:UrlEncode(name))
-			local okJ, data = pcall(HttpService.JSONDecode, HttpService, if okG then body else "")
+			local okJ, data = Util.jsonDecode(if okG then body else "")
 			if okG and okJ and type(data) == "table" and type(data.data) == "table" then
 				creatorIdCache[key] = false -- looked up, no such user or group (a failed request is retried later)
 				for _, g in data.data do
@@ -341,7 +341,7 @@ function Catalog.searchWeb(spec, node, keep)
 		if not ok then
 			return nil, tostring(body)
 		end
-		local okJ, data = pcall(HttpService.JSONDecode, HttpService, body)
+		local okJ, data = Util.jsonDecode(body)
 		if not okJ or type(data) ~= "table" or type(data.data) ~= "table" then
 			return nil, "bad response"
 		end
@@ -572,7 +572,7 @@ function Catalog.bundlesForAsset(assetId: number)
 	if not ok then
 		return nil
 	end
-	local okJ, data = pcall(HttpService.JSONDecode, HttpService, body)
+	local okJ, data = Util.jsonDecode(body)
 	if not okJ or type(data) ~= "table" or type(data.data) ~= "table" then
 		return nil
 	end

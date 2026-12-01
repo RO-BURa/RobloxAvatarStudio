@@ -428,6 +428,44 @@ function Util.isRateLimit(err): boolean
 		or s:find("timeout", 1, true) ~= nil
 end
 
+-- JSONDecode for data from outside (share codes, proxy / relay responses):
+-- refuses nesting deeper than maxDepth (default 32) before the engine parses it,
+-- so a crafted "[[[[...]]]]" can't push the decoder's recursion. (ok, value | err)
+function Util.jsonDecode(s: string, maxDepth: number?): (boolean, any)
+	if type(s) ~= "string" then
+		return false, "not a string"
+	end
+	local limit = maxDepth or 32
+	local depth, inString, i, n = 0, false, 1, #s
+	while i <= n do
+		local c = string.byte(s, i)
+		if inString then
+			if c == 92 then -- backslash: skip the escaped char
+				i += 1
+			elseif c == 34 then
+				inString = false
+			end
+		elseif c == 34 then
+			inString = true
+		elseif c == 91 or c == 123 then
+			depth += 1
+			if depth > limit then
+				return false, "JSON nested too deeply"
+			end
+		elseif c == 93 or c == 125 then
+			depth -= 1
+		end
+		i += 1
+	end
+	return pcall(game:GetService("HttpService").JSONDecode, game:GetService("HttpService"), s)
+end
+
+-- Text that goes inside a Lua long comment / string in a generated script:
+-- break any closing bracket sequence so it can't end the comment early.
+function Util.commentSafe(s: string): string
+	return (string.gsub(tostring(s), "%](=*)%]", "] %1]"))
+end
+
 function Util.pcallRetry(fn, ...)
 	local r
 	for attempt = 1, 3 do

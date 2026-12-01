@@ -433,7 +433,7 @@ function Api.create(ctx)
 		local desc = Rig.deserialize(got.data)
 		if opts.apply ~= false then
 			local model = useRig(opts.rig)
-			local list = if got.extras then Rig.unpackExtras(got.extras) else nil
+			local list = if got.extras then Rig.sanitizeImported(Rig.unpackExtras(got.extras)) else nil
 			if list and opts.keepScripts ~= true then
 				list = Rig.stripScripts(list)
 			end

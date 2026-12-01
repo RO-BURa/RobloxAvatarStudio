@@ -48,12 +48,12 @@ function Avatars.fromCode(text: string): (any?, string?)
 	if not okB then
 		json = nil
 	end
-	local ok, data = pcall(HttpService.JSONDecode, HttpService, json or "")
+	local ok, data = Util.jsonDecode(json or "")
 	if not ok or type(data) ~= "table" or type(data.d) ~= "table" then
 		return nil, "코드가 손상됨"
 	end
 	return {
-		name = if type(data.n) == "string" then data.n else "가져온 아바타",
+		name = if type(data.n) == "string" and data.n ~= "" then string.sub(data.n, 1, 100) else "가져온 아바타",
 		data = data.d,
 		extras = if type(data.x) == "string" then data.x else nil,
 		rigType = if data.r == "R6" or data.r == "R15" or data.r == "Custom" then data.r else nil,
@@ -357,6 +357,11 @@ function Avatars.mount(gui: GuiObject, ctx)
 		local rigType = opts.rigType or (if Rig.bodyOf(list) then "Custom" else nil)
 		current = { desc = desc, serialized = Rig.serialize(desc), extras = extras, rawExtras = extras, rigType = rigType }
 		structButton.inst.Visible = #list > 0
+		if opts.untrusted then
+			list = Rig.sanitizeImported(list)
+			extras = if #list > 0 then Rig.packExtras(list) else nil
+			current.extras, current.rawExtras = extras, extras
+		end
 		local nScripts = if opts.untrusted then Rig.countScripts(list) else 0
 		if nScripts > 0 then
 			-- scripts on a rig run as soon as a play test starts: off unless trusted
@@ -419,7 +424,7 @@ function Avatars.mount(gui: GuiObject, ctx)
 		if not ok then
 			return nil
 		end
-		local okJ, data = pcall(HttpService.JSONDecode, HttpService, body)
+		local okJ, data = Util.jsonDecode(body)
 		if not okJ or type(data) ~= "table" or type(data.data) ~= "table" then
 			return nil
 		end
@@ -791,7 +796,7 @@ function Avatars.mount(gui: GuiObject, ctx)
 				})
 				UI.corner(head, 13)
 				local l = UI.label(b.inst, {
-					text = ("%s  <font transparency=\"0.4\">@%s</font>"):format((u.display or u.name):gsub("[<>&]", ""), u.name),
+					text = ("%s  <font transparency=\"0.4\">@%s</font>"):format((u.display or u.name):gsub("[<>&]", ""), (tostring(u.name):gsub("[<>&]", ""))),
 					rich = true,
 					textSize = 13,
 					position = UDim2.fromOffset(40, 0),

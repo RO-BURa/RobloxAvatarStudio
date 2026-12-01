@@ -287,10 +287,10 @@ function QuickBar.mount(host, ctx)
 					end
 					local bundles, buy, offSale, bundleOnly, unknownItems = {}, {}, {}, {}, {}
 					for _, b in bundleRows do
-						table.insert(bundles, ("https://www.roblox.com/bundles/%d   %s  (%s)"):format(b.Id, b.Name, price(b)))
+						table.insert(bundles, ("https://www.roblox.com/bundles/%d   %s  (%s)"):format(b.Id, Util.commentSafe(b.Name), price(b)))
 					end
 					for _, item in rows do
-						local url = ("https://www.roblox.com/catalog/%d   %s"):format(item.Id, item.Name)
+						local url = ("https://www.roblox.com/catalog/%d   %s"):format(item.Id, Util.commentSafe(item.Name))
 						if item.Unknown then
 							table.insert(unknownItems, url)
 						elseif not item.OffSale then

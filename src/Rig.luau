@@ -1803,6 +1803,23 @@ function Rig.countScripts(instances: { Instance }): number
 	return n
 end
 
+-- Always applied to codes / files from others: PackageLinks go (a package can
+-- update itself to new content, scripts included, after we checked it).
+function Rig.sanitizeImported(instances: { Instance }): { Instance }
+	local out = {}
+	for _, inst in instances do
+		if not inst:IsA("PackageLink") then
+			for _, d in inst:GetDescendants() do
+				if d:IsA("PackageLink") then
+					d:Destroy()
+				end
+			end
+			table.insert(out, inst)
+		end
+	end
+	return out
+end
+
 function Rig.stripScripts(instances: { Instance }): { Instance }
 	local out = {}
 	for _, inst in instances do
@@ -1869,8 +1886,14 @@ local function handleParts(acc: Accessory)
 	return handle, att
 end
 
+-- attributes can come from shared files: anything of the wrong type is ignored
+local function vecAttr(inst: Instance, name: string, default: Vector3): Vector3
+	local v = inst:GetAttribute(name)
+	return if typeof(v) == "Vector3" then v else default
+end
+
 function Rig.customOffset(acc: Accessory): (Vector3, Vector3, Vector3)
-	return acc:GetAttribute("AS_Pos") or Vector3.zero, acc:GetAttribute("AS_Rot") or Vector3.zero, acc:GetAttribute("AS_Scale") or Vector3.one
+	return vecAttr(acc, "AS_Pos", Vector3.zero), vecAttr(acc, "AS_Rot", Vector3.zero), vecAttr(acc, "AS_Scale", Vector3.one)
 end
 
 -- body-side attachment the handle is mounted on
@@ -1898,13 +1921,13 @@ function Rig.setCustomOffset(acc: Accessory, pos: Vector3, rot: Vector3, scale: 
 	end
 	record("Adjust custom accessory", function()
 		-- remember the untouched attachment / size once
-		if acc:GetAttribute("AS_BaseAtt") == nil then
+		if typeof(acc:GetAttribute("AS_BaseAtt")) ~= "CFrame" or typeof(acc:GetAttribute("AS_BaseSize")) ~= "Vector3" then
 			acc:SetAttribute("AS_BaseAtt", att.CFrame)
 			acc:SetAttribute("AS_BaseSize", handle.Size)
 		end
 		local baseAtt: CFrame = acc:GetAttribute("AS_BaseAtt")
 		local baseSize: Vector3 = acc:GetAttribute("AS_BaseSize")
-		local prevScale = (acc:GetAttribute("AS_Scale") or Vector3.one) :: Vector3
+		local prevScale = vecAttr(acc, "AS_Scale", Vector3.one)
 		-- scale the handle (mesh parts scale with Size; SpecialMesh needs its Scale too)
 		local mesh = handle:FindFirstChildWhichIsA("SpecialMesh")
 		if mesh then
