@@ -1017,14 +1017,8 @@ function Rig.insertAsset(id: number): (Instance?, string?)
 	local ok, objs = pcall(function()
 		return game:GetObjects("rbxassetid://" .. id)
 	end)
-	if not ok or not objs or #objs == 0 then
-		local ok2, model = pcall(function()
-			return game:GetService("InsertService"):LoadAsset(id)
-		end)
-		if not ok2 then
-			return nil, tostring(if ok then model else objs)
-		end
-		objs = { model }
+	if not ok or type(objs) ~= "table" or #objs == 0 then
+		return nil, if ok then "빈 에셋" else tostring(objs)
 	end
 	local recording = ChangeHistoryService:TryBeginRecording("Insert catalog item")
 	local spot = Util.spotInFront()
@@ -1125,13 +1119,7 @@ function Rig.loadGear(id: number): (Tool?, string?)
 			return game:GetObjects("rbxassetid://" .. id)
 		end)
 		if not ok or type(objs) ~= "table" then
-			local ok2, model = pcall(function()
-				return game:GetService("InsertService"):LoadAsset(id)
-			end)
-			if not ok2 then
-				return nil, tostring(objs)
-			end
-			objs = model:GetChildren()
+			return nil, tostring(objs)
 		end
 		for _, o in objs do
 			if o:IsA("Tool") then

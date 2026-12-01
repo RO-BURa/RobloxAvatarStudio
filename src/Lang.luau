@@ -526,6 +526,11 @@ local EN: { [string]: string } = {
 	["너무 많아서 일부만 표시 — 접어서 보세요"] = "Too many to show all — collapse some",
 	["스크립트는 더블클릭해서 볼 수 있음"] = "Double-click a script to view it",
 	["캐릭터"] = "Characters",
+	["애니메이션을 불러오지 못함"] = "Couldn't load the animation",
+	["빈 에셋"] = "Empty asset",
+	["링크 복사"] = "Copy link",
+	["Ctrl+C 로 복사하세요"] = "Press Ctrl+C to copy",
+	["다시 선택"] = "Select again",
 }
 
 -- word-order changes that plain fragment replacement can't express

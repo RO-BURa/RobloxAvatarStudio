@@ -77,20 +77,29 @@ function Preview.new(parent: Instance, opts)
 			frame()
 		end, function() end, input)
 	end)
+	-- The wheel zooms only after the mouse has actually moved over the preview:
+	-- scrolling the page past a preview under a resting cursor keeps scrolling
+	-- the page instead of getting caught by it.
+	local armed = false
 	input.InputChanged:Connect(function(io)
-		if io.UserInputType == Enum.UserInputType.MouseWheel and model then
+		if io.UserInputType == Enum.UserInputType.MouseMovement then
+			if not armed then
+				armed = true
+				if opts.scrollParent then
+					opts.scrollParent.ScrollingEnabled = false
+				end
+			end
+		elseif io.UserInputType == Enum.UserInputType.MouseWheel and model and armed then
 			zoom = math.clamp(zoom * (if io.Position.Z > 0 then 0.88 else 1.12), 0.35, 2.5)
 			frame()
 		end
 	end)
-	if opts.scrollParent then
-		input.MouseEnter:Connect(function()
-			opts.scrollParent.ScrollingEnabled = false
-		end)
-		input.MouseLeave:Connect(function()
+	input.MouseLeave:Connect(function()
+		armed = false
+		if opts.scrollParent then
 			opts.scrollParent.ScrollingEnabled = true
-		end)
-	end
+		end
+	end)
 
 	local obj = { inst = vp, input = input }
 	local shadow: BasePart? = nil

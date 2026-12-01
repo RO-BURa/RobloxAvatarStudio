@@ -3,8 +3,10 @@
 -- Animator:StepAnimations each frame and joints are reset when stopped.
 local RunService = game:GetService("RunService")
 local AssetService = game:GetService("AssetService")
+local Players = game:GetService("Players")
 
 local Util = require(script.Parent.Util)
+local Catalog = require(script.Parent.Catalog)
 
 local Anim = {}
 Anim.changed = Util.Signal() -- (state) {playing, name, loop, speed}
@@ -55,44 +57,69 @@ local function firstAnimation(inst: Instance): Animation?
 	return inst:FindFirstChildWhichIsA("Animation", true)
 end
 
--- Asset root object. InsertService:LoadAsset yields (requests run in parallel);
--- game:GetObjects blocks Studio, one call at a time (~0.4 s each), so it's only
--- the fallback for assets LoadAsset refuses.
-local InsertService = game:GetService("InsertService")
-local function loadAssetRoot(assetId: number): (Instance?, string?)
-	local ok, model = pcall(InsertService.LoadAsset, InsertService, assetId)
-	if ok and model then
-		local root = model:GetChildren()[1]
-		if root then
-			root.Parent = nil
-			model:Destroy()
-			return root
-		end
-	end
-	local okG, objs = pcall(function()
-		return game:GetObjects("rbxassetid://" .. assetId)
-	end)
-	if okG and objs and objs[1] then
-		return objs[1]
-	end
-	return nil, tostring(if okG then "empty asset" else objs)
-end
-
 -- Emote asset -> Animation (cached)
 function Anim.emoteAnimation(assetId: number): (Animation?, string?)
 	if animCache[assetId] then
 		return animCache[assetId]
 	end
-	local root, err = loadAssetRoot(assetId)
-	if not root then
-		return nil, "애니메이션을 불러오지 못함: " .. tostring(err)
+	local ok, objs = pcall(function()
+		return game:GetObjects("rbxassetid://" .. assetId)
+	end)
+	if not ok or not objs or not objs[1] then
+		return nil, "애니메이션을 불러오지 못함: " .. tostring(objs)
 	end
-	local anim = firstAnimation(root)
+	local anim = firstAnimation(objs[1])
 	if not anim then
 		return nil, "애니메이션이 들어있지 않은 에셋"
 	end
 	animCache[assetId] = anim
 	return anim
+end
+
+-- slot -> description property of a pack animation
+local SLOT_TYPE = {
+	idle = "IdleAnimation",
+	walk = "WalkAnimation",
+	run = "RunAnimation",
+	jump = "JumpAnimation",
+	fall = "FallAnimation",
+	climb = "ClimbAnimation",
+	swim = "SwimAnimation",
+}
+
+-- Pack animation assets -> {slot = Animation}, without loading the assets:
+-- a rig built from a description that wears them carries the resolved
+-- animations in its Animate script (one call, ~0.4 s, never blocks Studio).
+-- assets: { {id, assetType} } (assetType like "IdleAnimation")
+local function animationsFor(assets): { [string]: Animation }
+	local desc = Instance.new("HumanoidDescription")
+	local wanted = {}
+	for _, a in assets do
+		if PACK_ASSET_TYPES[a.assetType] then
+			pcall(function()
+				(desc :: any)[a.assetType] = a.id
+			end)
+			wanted[a.assetType] = true
+		end
+	end
+	local out = {}
+	if not next(wanted) then
+		return out
+	end
+	local ok, model = Util.pcallRetry(Players.CreateHumanoidModelFromDescriptionAsync, Players, desc, Enum.HumanoidRigType.R15)
+	if not ok or not model then
+		return out
+	end
+	local animate = model:FindFirstChild("Animate")
+	for slot, assetType in SLOT_TYPE do
+		local holder = animate and wanted[assetType] and animate:FindFirstChild(slot)
+		local anim = holder and firstAnimation(holder)
+		if anim then
+			out[slot] = anim:Clone()
+		end
+	end
+	model:Destroy()
+	return out
 end
 
 -- Animation pack bundle -> {slot = Animation}
@@ -102,44 +129,39 @@ function Anim.packAnimations(bundleId: number)
 		return packCache[bundleId]
 	end
 	local details = Util.retry(AssetService.GetBundleDetailsAsync, AssetService, bundleId)
-	local out = {}
 	local ids = {}
 	for _, item in details.Items do
 		if item.Type == "Asset" then
 			table.insert(ids, item.Id)
 		end
 	end
-	-- fetch every animation asset at once, then read them in bundle order
-	local loaded, pending = {}, #ids
-	for i, id in ids do
-		task.spawn(function()
-			local ok, root = Util.pcallRetry(function()
-				return (assert(loadAssetRoot(id)))
-			end)
-			loaded[i] = if ok then root else nil
-			pending -= 1
-		end)
-	end
-	local t0 = os.clock()
-	while pending > 0 and os.clock() - t0 < 20 do
-		task.wait()
-	end
-	for i = 1, #ids do
-		local obj = loaded[i]
-		if obj then
-			local r15 = obj:FindFirstChild("R15Anim") or obj
-			for _, slot in Anim.PACK_SLOTS do
-				local folder = r15:FindFirstChild(slot[1])
-				if folder and not out[slot[1]] then
-					out[slot[1]] = firstAnimation(folder)
-				end
-			end
+	local info = Catalog.assetDetails(ids)
+	local assets = {}
+	for _, id in ids do
+		local d = info[id]
+		if d and d.AssetType then
+			table.insert(assets, { id = id, assetType = d.AssetType })
 		end
 	end
+	local out = animationsFor(assets)
 	if next(out) then
 		packCache[bundleId] = out -- don't remember an empty pack from a failed (rate-limited) load
 	end
 	return out
+end
+
+-- One pack animation sold on its own (an IdleAnimation asset, ...) -> Animation
+function Anim.packAssetAnimation(item): (Animation?, string?)
+	if animCache[item.Id] then
+		return animCache[item.Id]
+	end
+	local anims = animationsFor({ { id = item.Id, assetType = item.AssetType } })
+	local _, anim = next(anims)
+	if not anim then
+		return nil, "애니메이션을 불러오지 못함"
+	end
+	animCache[item.Id] = anim
+	return anim
 end
 
 local function resetPose(model: Model)
@@ -407,7 +429,12 @@ function Anim.playEmote(model: Model, item): (boolean, string?)
 		Anim.togglePause()
 		return true
 	end
-	local anim, err = Anim.emoteAnimation(item.Id)
+	local anim, err
+	if Anim.isPackAnim(item) then
+		anim, err = Anim.packAssetAnimation(item)
+	else
+		anim, err = Anim.emoteAnimation(item.Id)
+	end
 	if not anim then
 		return false, err
 	end

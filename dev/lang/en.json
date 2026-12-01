@@ -2062,5 +2062,25 @@
  [
   "캐릭터",
   "Characters"
+ ],
+ [
+  "애니메이션을 불러오지 못함",
+  "Couldn't load the animation"
+ ],
+ [
+  "빈 에셋",
+  "Empty asset"
+ ],
+ [
+  "링크 복사",
+  "Copy link"
+ ],
+ [
+  "Ctrl+C 로 복사하세요",
+  "Press Ctrl+C to copy"
+ ],
+ [
+  "다시 선택",
+  "Select again"
  ]
 ]

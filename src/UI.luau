@@ -1160,4 +1160,45 @@ function UI.clear(frame: Instance)
 	end
 end
 
+-------------------------------------------------------------------------------
+-- Skeletons: grey placeholder shapes that pulse while content loads, so a
+-- section shows its shape right away instead of "loading..." text.
+-------------------------------------------------------------------------------
+local PULSE = TweenInfo.new(0.7, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true)
+
+function UI.skeleton(parent: Instance, props: { [string]: any }?, radius: number?): Frame
+	local f = UI.box(parent, "thumb", props, radius or 6)
+	f.Name = "Skeleton"
+	local tween = TweenService:Create(f, PULSE, { BackgroundTransparency = 0.6 })
+	tween:Play()
+	f.Destroying:Connect(function()
+		tween:Cancel()
+	end)
+	return f
+end
+
+-- A card-shaped skeleton for item grids (square thumbnail + two text lines).
+function UI.skeletonCard(parent: Instance, order: number?): Frame
+	local cell = UI.frame(parent, { LayoutOrder = order or 0, Name = "SkeletonCard" })
+	local thumb = UI.skeleton(cell, { Size = UDim2.fromScale(1, 1) }, 8)
+	UI.new("UIAspectRatioConstraint", { AspectRatio = 1, DominantAxis = Enum.DominantAxis.Width, Parent = thumb })
+	UI.skeleton(cell, { Size = UDim2.new(0.8, 0, 0, 10), Position = UDim2.new(0, 0, 1, -28) }, 4)
+	UI.skeleton(cell, { Size = UDim2.new(0.4, 0, 0, 10), Position = UDim2.new(0, 0, 1, -10) }, 4)
+	return cell
+end
+
+-- n skeleton cards in a grid; returns a function that removes them
+function UI.skeletonCards(grid: Instance, n: number, startOrder: number?): () -> ()
+	local cells = {}
+	for i = 1, n do
+		table.insert(cells, UI.skeletonCard(grid, (startOrder or 100000) + i))
+	end
+	return function()
+		for _, c in cells do
+			c:Destroy()
+		end
+		table.clear(cells)
+	end
+end
+
 return UI

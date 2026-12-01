@@ -791,11 +791,13 @@ function Shop.mount(gui: GuiObject, ctx)
 
 		local pager
 		local loading = false
+		local clearSkeleton = UI.skeletonCards(grid, 8)
 		task.spawn(function()
 			local p, err = Catalog.search(view.spec)
 			if my ~= viewToken then
 				return
 			end
+			clearSkeleton()
 			if not p then
 				countLabel.Text = ""
 				setEmpty("검색 실패: " .. tostring(err))
@@ -893,7 +895,7 @@ function Shop.mount(gui: GuiObject, ctx)
 			local sec = UI.section(scroll, nil, order)
 			UI.sectionHeader(sec, { title = titleText, linkText = "모두 보기", onLink = onLink, order = 0 })
 			local grid, cols = makeGrid(sec, 1)
-			local holder = UI.label(sec, { text = "불러오는 중...", textSize = 12, color = "text3", order = 2 })
+			local clearSkeleton = UI.skeletonCards(grid, 4)
 			local items, shown = nil, 0
 			local function fill()
 				if not items or my ~= viewToken then
@@ -916,7 +918,7 @@ function Shop.mount(gui: GuiObject, ctx)
 				if my ~= viewToken then
 					return
 				end
-				holder:Destroy()
+				clearSkeleton()
 				items = got
 				fill()
 				warmBundles(items)
@@ -1020,7 +1022,8 @@ function Shop.mount(gui: GuiObject, ctx)
 				local loads = 0
 				while nearBottom() and loads < 12 and my == viewToken and myF == feedToken do
 					loads += 1
-					feedStatus.Text = "불러오는 중..."
+					feedStatus.Text = ""
+					local clearSkeleton = UI.skeletonCards(feedGrid, 4, feedCount)
 					local items
 					if not feedPager then
 						local p, err = Catalog.search(currentSpec({ keyword = "" }))
@@ -1028,6 +1031,7 @@ function Shop.mount(gui: GuiObject, ctx)
 							break
 						end
 						if not p then
+							clearSkeleton()
 							feedStatus.Text = "불러오지 못함: " .. tostring(err)
 							break
 						end
@@ -1036,6 +1040,7 @@ function Shop.mount(gui: GuiObject, ctx)
 					else
 						items = feedPager.nextPage()
 					end
+					clearSkeleton()
 					if my ~= viewToken or myF ~= feedToken then
 						break
 					end
@@ -1151,7 +1156,7 @@ function Shop.mount(gui: GuiObject, ctx)
 			end
 			task.spawn(function()
 				if Anim.isPackAnim(item) then
-					local anim = Anim.emoteAnimation(item.Id)
+					local anim = Anim.packAssetAnimation(item)
 					if my == viewToken then
 						preview.playAnimation(anim)
 					end
@@ -1360,6 +1365,27 @@ function Shop.mount(gui: GuiObject, ctx)
 						end
 					end)
 				end)
+				-- plugins can't write the clipboard: show the link selected, ready for Ctrl+C
+				entry(4, "two-stacked-squares", "링크 복사", function()
+					local url = ("https://www.roblox.com/%s/%d"):format(if item.ItemType == "Bundle" then "bundles" else "catalog", item.Id)
+					local modal = UI.modal(root, { title = "링크 복사", width = 380, height = 190, footer = true })
+					UI.label(modal.body, { text = "Ctrl+C 로 복사하세요", textSize = 12, color = "text2", order = 1 })
+					local box = UI.input(modal.body, { text = url, order = 2, size = UDim2.new(1, 0, 0, 32), textSize = 13 })
+					box.ClearTextOnFocus = false
+					local function selectAll()
+						box:CaptureFocus()
+						box.CursorPosition = #box.Text + 1
+						box.SelectionStart = 1
+					end
+					box:GetPropertyChangedSignal("Text"):Connect(function()
+						if box.Text ~= url then
+							box.Text = url -- read-only but selectable
+						end
+					end)
+					UI.button(modal.footer, { text = "다시 선택", kind = "secondary", size = UDim2.new(0, 110, 1, 0), onClick = selectAll })
+					UI.button(modal.footer, { text = "닫기", kind = "primary", size = UDim2.new(0, 90, 1, 0), position = UDim2.new(1, 0, 0, 0), anchor = Vector2.new(1, 0), onClick = modal.close })
+					task.defer(selectAll)
+				end)
 				entry(3, "magnifying-glass", "이 크리에이터의 다른 아이템", function()
 					if item.CreatorName then
 						Store.setPref("creatorMode", "name")
@@ -1452,8 +1478,17 @@ function Shop.mount(gui: GuiObject, ctx)
 		desc.TextYAlignment = Enum.TextYAlignment.Top
 		local included = UI.section(scroll, nil, 10)
 		local related = UI.section(scroll, nil, 11)
-		related.Visible = false
-		included.Visible = false
+		-- shown right away with skeletons; hidden again if nothing comes back
+		UI.sectionHeader(related, { title = "비슷한 아이템", order = 0 })
+		local relatedGrid, relatedCols = makeGrid(related, 1)
+		local clearRelated = UI.skeletonCards(relatedGrid, 4)
+		included.Visible = item.ItemType == "Bundle"
+		local includedTitle = UI.label(included, { text = "포함된 아이템", weight = "Bold", textSize = 14, order = 0 })
+		local includedSkeleton = UI.frame(included, { Size = UDim2.new(1, 0, 0, 56), LayoutOrder = 1 })
+		UI.list(includedSkeleton, 6, true)
+		for _ = 1, 5 do
+			UI.skeleton(includedSkeleton, { Size = UDim2.fromOffset(56, 56) }, 6)
+		end
 		local function fillDesc()
 			desc.Text = (item.Description or ""):gsub("\r", "")
 		end
@@ -1512,26 +1547,33 @@ function Shop.mount(gui: GuiObject, ctx)
 						end
 					end
 				end
-				if my ~= viewToken or #items == 0 then
+				if my ~= viewToken then
 					return
 				end
-				related.Visible = true
-				UI.sectionHeader(related, { title = "비슷한 아이템", order = 0 })
-				local grid, cols = makeGrid(related, 1)
+				clearRelated()
+				if #items == 0 then
+					related.Visible = false
+					return
+				end
 				task.wait()
-				for i = 1, math.min(#items, cols() * 2) do
-					makeCard(grid, items[i], i)
+				for i = 1, math.min(#items, relatedCols() * 2) do
+					makeCard(relatedGrid, items[i], i)
 				end
 				refreshEquipped()
 				warmBundles(items)
 			end)
 			if item.ItemType == "Bundle" then
 				local ok, binfo = pcall(Rig.bundleInfo, item.Id)
-				if my ~= viewToken or not ok then
+				if my ~= viewToken then
+					return
+				end
+				includedSkeleton:Destroy()
+				if not ok then
+					included.Visible = false
 					return
 				end
 				included.Visible = #binfo.assets > 0
-				UI.label(included, { text = "포함된 아이템", weight = "Bold", textSize = 14, order = 0 })
+				local _ = includedTitle
 				local strip = UI.frame(included, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 1 })
 				UI.new("UIGridLayout", { CellSize = UDim2.fromOffset(56, 56), CellPadding = UDim2.fromOffset(6, 6), Parent = strip })
 				for _, a in binfo.assets do
