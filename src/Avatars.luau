@@ -18,6 +18,7 @@ local Util = require(script.Parent.Util)
 local Relay = require(script.Parent.LocalRobloxRelay)
 local Lang = require(script.Parent.Lang)
 local Preview = require(script.Parent.Preview)
+local TreeView = require(script.Parent.TreeView)
 
 local HEADER_H = 44
 local DATA_NAME = "AvatarStudioData"
@@ -124,6 +125,10 @@ function Avatars.mount(gui: GuiObject, ctx)
 	-- an Avatar Studio export (AvatarStudioData), any HumanoidDescription, or a rig.
 	local function fromModelFile(bytes: string)
 		if (Util.rbxmInstanceCount(bytes) or 0) > Rig.MAX_INSTANCES then
+			return nil
+		end
+		local okD, depth = pcall(Util.rbxmMaxDepth, bytes)
+		if okD and (depth or 0) > Rig.MAX_DEPTH then
 			return nil
 		end
 		local ok, insts = pcall(function()
@@ -265,24 +270,63 @@ function Avatars.mount(gui: GuiObject, ctx)
 	UI.list(inputArea, 8)
 
 	-- result card (hidden until something valid is found)
-	local result = UI.box(importSec, "surface", { Size = UDim2.new(1, 0, 0, 170), LayoutOrder = 3, Visible = false }, 10)
+	-- name first (the avatar's own name), then where it came from, then actions:
+	-- [create] / [PC] [place] / file structure
+	local RESULT_H = 214
+	local result = UI.box(importSec, "surface", { Size = UDim2.new(1, 0, 0, RESULT_H), LayoutOrder = 3, Visible = false }, 10)
 	local resultPreview = Preview.new(result, { size = UDim2.new(0, 120, 1, -16), position = UDim2.fromOffset(8, 8), root = root, scrollParent = scroll })
 	local info = UI.frame(result, { Size = UDim2.new(1, -148, 1, -16), Position = UDim2.fromOffset(140, 8) })
 	UI.list(info, 6)
-	local resultSub = UI.label(info, { text = "", textSize = 12, color = "text2", order = 1 })
-	local resultName = UI.input(info, { text = "", placeholder = "이름", order = 2, size = UDim2.new(1, 0, 0, 30) })
+	local resultName = UI.input(info, { text = "", placeholder = "이름", order = 1, size = UDim2.new(1, 0, 0, 30) })
+	local resultSub = UI.label(info, { text = "", textSize = 11, color = "text3", order = 2 })
 	local resultLoading = UI.label(info, { text = "", textSize = 11, color = "text3", order = 3 })
-	local saveRow = UI.frame(info, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 4 })
-	UI.list(saveRow, 6)
-	local current = nil -- {desc, serialized, extras, rigType}
-	UI.button(saveRow, { text = "PC에 저장", icon = "floppy-disk", kind = "primary", size = UDim2.new(1, 0, 0, 30), order = 1, textSize = 13, onClick = function()
+	local current = nil -- {desc, serialized, extras, rigType, list}
+	local function resultNameText()
+		return if resultName.Text ~= "" then resultName.Text else "아바타"
+	end
+	UI.button(info, { text = "생성", icon = "person-standing", kind = "primary", size = UDim2.new(1, 0, 0, 30), order = 4, textSize = 13, onClick = function()
+		if not current then
+			return
+		end
+		local c = current
+		task.spawn(function()
+			local list = Rig.unpackExtras(c.extras)
+			local body = Rig.bodyOf(list)
+			if body then
+				Rig.spawnBody(body, resultNameText())
+				status.set("생성했음: " .. resultNameText(), "ok", 3)
+				return
+			end
+			local model, err
+			if c.rigType == "R6" or c.rigType == "R15" then
+				model, err = Rig.newRig(c.rigType, c.desc:Clone(), resultNameText())
+			else
+				model = ctx.newRig(root, c.desc:Clone(), resultNameText())
+			end
+			if model then
+				Rig.applyExtras(model, list, true)
+				status.set("생성했음: " .. resultNameText(), "ok", 3)
+			elseif err then
+				status.set("새 리그 실패: " .. tostring(err), "error", 5)
+			end
+		end)
+	end })
+	local saveRow = UI.frame(info, { Size = UDim2.new(1, 0, 0, 30), LayoutOrder = 5 })
+	UI.list(saveRow, 6, true)
+	UI.button(saveRow, { text = "PC에 저장", icon = "floppy-disk", kind = "secondary", size = UDim2.new(0.5, -3, 1, 0), order = 1, textSize = 12, onClick = function()
 		if current then
-			saveTo("pc", if resultName.Text ~= "" then resultName.Text else "아바타", current.serialized, resultPreview.getView(), current.extras, current.rigType)
+			saveTo("pc", resultNameText(), current.serialized, resultPreview.getView(), current.extras, current.rigType)
 		end
 	end })
-	UI.button(saveRow, { text = "플레이스에 저장", icon = "folder", kind = "secondary", size = UDim2.new(1, 0, 0, 30), order = 2, textSize = 13, onClick = function()
+	UI.button(saveRow, { text = "플레이스에 저장", icon = "folder", kind = "secondary", size = UDim2.new(0.5, -3, 1, 0), order = 2, textSize = 12, onClick = function()
 		if current then
-			saveTo("place", if resultName.Text ~= "" then resultName.Text else "아바타", current.serialized, resultPreview.getView(), current.extras, current.rigType)
+			saveTo("place", resultNameText(), current.serialized, resultPreview.getView(), current.extras, current.rigType)
+		end
+	end })
+	local structButton = UI.button(info, { text = "파일 구조 보기", icon = "three-bars-horizontal", kind = "link", autoX = true, size = UDim2.new(0, 0, 0, 22), order = 6, textSize = 12, onClick = function()
+		if current then
+			-- the full set as loaded (scripts included, so they can be checked)
+			TreeView.show(root, ctx, Rig.unpackExtras(current.rawExtras or current.extras), resultNameText())
 		end
 	end })
 
@@ -298,7 +342,7 @@ function Avatars.mount(gui: GuiObject, ctx)
 			scriptToggle.inst:Destroy()
 			scriptToggle = nil
 		end
-		result.Size = UDim2.new(1, 0, 0, 170)
+		result.Size = UDim2.new(1, 0, 0, RESULT_H)
 		if not desc then
 			result.Visible = false
 			current = nil
@@ -311,17 +355,18 @@ function Avatars.mount(gui: GuiObject, ctx)
 			extras = nil
 		end
 		local rigType = opts.rigType or (if Rig.bodyOf(list) then "Custom" else nil)
-		current = { desc = desc, serialized = Rig.serialize(desc), extras = extras, rigType = rigType }
+		current = { desc = desc, serialized = Rig.serialize(desc), extras = extras, rawExtras = extras, rigType = rigType }
+		structButton.inst.Visible = #list > 0
 		local nScripts = if opts.untrusted then Rig.countScripts(list) else 0
 		if nScripts > 0 then
 			-- scripts on a rig run as soon as a play test starts: off unless trusted
 			local stripped = Rig.packExtras(Rig.stripScripts(Rig.unpackExtras(extras)))
 			current.extras = stripped
-			result.Size = UDim2.new(1, 0, 0, 204)
+			result.Size = UDim2.new(1, 0, 0, RESULT_H + 32)
 			scriptToggle = UI.checkbox(info, {
 				label = ("스크립트 %d개 포함 (믿을 수 있는 것만)"):format(nScripts),
 				value = false,
-				order = 5,
+				order = 7,
 				onChange = function(v)
 					if current then
 						current.extras = if v then extras else stripped
@@ -332,7 +377,7 @@ function Avatars.mount(gui: GuiObject, ctx)
 		end
 		result.Visible = true
 		resultName.Text = name or "아바타"
-		resultSub.Text = (sub or "") .. (if rigType == "Custom" then " · 통째 저장" else "")
+		resultSub.Text = "불러온 곳: " .. (sub or "") .. (if rigType == "Custom" then " · 통째 저장" else "")
 		resultLoading.Text = "미리보기 만드는 중..."
 		task.spawn(function()
 			local ok, model = pcall(Rig.previewModel, desc, nil, nil, list)

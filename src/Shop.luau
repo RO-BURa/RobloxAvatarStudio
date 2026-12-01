@@ -951,30 +951,61 @@ function Shop.mount(gui: GuiObject, ctx)
 
 		-- below the rows: everything, page after page, like an empty search
 		-- (current filters apply; the sort can be changed right here)
+		-- Toolbox-style: title, then a row of filter pills (sort / price / creator)
 		local feed = UI.section(scroll, nil, order + 1)
-		local feedHead = UI.frame(feed, { Size = UDim2.new(1, 0, 0, 28), LayoutOrder = 0 })
-		UI.label(feedHead, { text = "둘러보기", weight = "Bold", textSize = 15, size = UDim2.new(1, -170, 1, 0) })
+		UI.label(feed, { text = "둘러보기", weight = "Bold", textSize = 15, order = 0 })
 		local startFeed -- forward
-		local sortButton
-		sortButton = UI.button(feedHead, {
-			text = "",
-			iconRight = "chevron-small-down",
-			kind = "secondary",
-			autoX = true,
-			size = UDim2.new(0, 0, 1, 0),
-			position = UDim2.new(1, 0, 0, 0),
-			anchor = Vector2.new(1, 0),
-			textSize = 13,
-			onClick = function()
-				local pop = UI.popover(root, sortButton.inst, { width = 240 })
-				sortSection(pop.panel, 1, function()
-					pop.close()
-					startFeed()
-				end)
-			end,
-		})
-		local feedGrid = makeGrid(feed, 1)
-		local feedStatus = UI.label(feed, { text = "", textSize = 12, color = "text3", order = 2 })
+		local pillRow = UI.frame(feed, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 1 })
+		UI.list(pillRow, 6, true).Wraps = true
+		local pillButtons = {}
+		local function feedPill(i, getText, build, closeOnPick)
+			local b
+			b = UI.button(pillRow, {
+				text = getText(),
+				iconRight = "chevron-small-down",
+				kind = "secondary",
+				autoX = true,
+				size = UDim2.new(0, 0, 0, 28),
+				textSize = 13,
+				order = i,
+				onClick = function()
+					local changed = false
+					local pop
+					pop = UI.popover(root, b.inst, {
+						width = 260,
+						onClose = function()
+							if changed then
+								startFeed()
+							end
+						end,
+					})
+					build(pop.panel, function()
+						changed = true
+						if closeOnPick then
+							pop.close()
+						end
+					end)
+				end,
+			})
+			pillButtons[i] = { b, getText }
+		end
+		feedPill(1, function()
+			return "정렬: " .. Catalog.sortLabel(Store.pref("sort"))
+		end, function(panel, mark)
+			sortSection(panel, 1, mark)
+		end, true)
+		feedPill(2, function()
+			return "가격: " .. priceSummary()
+		end, function(panel, mark)
+			priceSection(panel, 1, mark)
+		end)
+		feedPill(3, function()
+			return "크리에이터: " .. creatorSummary()
+		end, function(panel, mark)
+			creatorSection(panel, 1, mark)
+		end)
+		local feedGrid = makeGrid(feed, 2)
+		local feedStatus = UI.label(feed, { text = "", textSize = 12, color = "text3", order = 3 })
 		local feedToken, feedPager, feedLoading, feedCount = 0, nil, false, 0
 		local function nearBottom(): boolean
 			return scroll.CanvasPosition.Y + scroll.AbsoluteWindowSize.Y >= scroll.AbsoluteCanvasSize.Y - 300
@@ -1030,7 +1061,9 @@ function Shop.mount(gui: GuiObject, ctx)
 			feedPager, feedLoading, feedCount = nil, false, 0
 			UI.clear(feedGrid)
 			feedStatus.Text = ""
-			sortButton.setText("정렬: " .. Catalog.sortLabel(Store.pref("sort")))
+			for _, p in pillButtons do
+				p[1].setText(p[2]())
+			end
 			feedMore()
 		end
 		conn(scroll:GetPropertyChangedSignal("CanvasPosition"):Connect(function()

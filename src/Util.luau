@@ -294,6 +294,80 @@ function Util.rbxmInstanceCount(bytes: string): number?
 	return (string.unpack("<I4", bytes, 21))
 end
 
+-- Deepest parent chain in a binary .rbxm, read from its PRNT chunk before the
+-- engine builds anything (Studio has crashed on trees a few hundred levels
+-- deep). nil when it can't tell (zstd chunk, odd file).
+function Util.rbxmMaxDepth(bytes: string): number?
+	if #bytes < 32 or string.sub(bytes, 1, 8) ~= "<roblox!" then
+		return nil
+	end
+	local p = 33
+	while p + 16 <= #bytes do
+		local name = string.sub(bytes, p, p + 3)
+		local comp = string.unpack("<I4", bytes, p + 4)
+		local uncomp = string.unpack("<I4", bytes, p + 8)
+		local dataStart = p + 16
+		local nextP = dataStart + (if comp == 0 then uncomp else comp)
+		if name == "PRNT" then
+			local chunk
+			if comp == 0 then
+				chunk = string.sub(bytes, dataStart, dataStart + uncomp - 1)
+			elseif string.sub(bytes, dataStart, dataStart + 3) == "\x28\xB5\x2F\xFD" then
+				return nil -- zstd: not decoded here
+			else
+				chunk = Util.lz4Block(bytes, dataStart, comp, uncomp)
+			end
+			local count = string.unpack("<I4", chunk, 2)
+			if 5 + count * 8 > #chunk then
+				return nil
+			end
+			-- referent arrays: big-endian ints split into byte planes, zigzag, delta
+			local function readRefs(base: number): { number }
+				local out, acc = table.create(count), 0
+				for i = 0, count - 1 do
+					local v = string.byte(chunk, base + i) * 16777216
+						+ string.byte(chunk, base + count + i) * 65536
+						+ string.byte(chunk, base + 2 * count + i) * 256
+						+ string.byte(chunk, base + 3 * count + i)
+					local n = if v % 2 == 1 then -((v + 1) // 2) else v // 2
+					acc += n
+					out[i + 1] = acc
+				end
+				return out
+			end
+			local children = readRefs(6)
+			local parents = readRefs(6 + count * 4)
+			local parentOf = {}
+			for i = 1, count do
+				parentOf[children[i]] = parents[i]
+			end
+			local depthOf, maxDepth = {}, 0
+			for i = 1, count do
+				-- walk up until a known depth (iterative: no recursion on deep chains)
+				local chain, node, d = {}, children[i], 0
+				while node ~= nil and node >= 0 and depthOf[node] == nil and #chain <= count do
+					table.insert(chain, node)
+					node = parentOf[node]
+				end
+				d = if node ~= nil and node >= 0 then depthOf[node] or 0 else 0
+				for k = #chain, 1, -1 do
+					d += 1
+					depthOf[chain[k]] = d
+				end
+				if d > maxDepth then
+					maxDepth = d
+				end
+			end
+			return maxDepth
+		end
+		if name == "END\0" then
+			break
+		end
+		p = nextP
+	end
+	return nil
+end
+
 Util.MAX_UNPACKED = 64 * 1024 * 1024 -- decompression bomb guard (a chunk claiming GBs)
 
 function Util.lz4Block(src: string, pos: number, len: number, outLen: number): string

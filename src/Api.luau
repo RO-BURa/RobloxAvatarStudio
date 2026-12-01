@@ -295,6 +295,31 @@ function Api.create(ctx)
 	end)
 
 	---------------------------------------------------------------------------
+	-- Events
+	---------------------------------------------------------------------------
+	-- event: "changed" (target rig, selection or its look changed) | "animation"
+	-- (animation state: {playing, paused, name, loop, speed}). Returns a function
+	-- that disconnects. Handler errors are caught and warned.
+	api.on = wrap(function(event, callback)
+		if type(callback) ~= "function" then
+			error("callback must be a function", 0)
+		end
+		local signal = if event == "changed" then Rig.changed elseif event == "animation" then Anim.changed else nil
+		if not signal then
+			error(("unknown event %s (changed | animation)"):format(tostring(event)), 0)
+		end
+		local c = signal:Connect(function(...)
+			local ok, err = pcall(callback, ...)
+			if not ok then
+				warn("[Avatar Studio API] " .. tostring(event) .. " handler:", err)
+			end
+		end)
+		return true, function()
+			c:Disconnect()
+		end
+	end)
+
+	---------------------------------------------------------------------------
 	-- Saved avatars
 	---------------------------------------------------------------------------
 	-- opts: where "pc" (default) | "place", rig, includeCustom (default true)
@@ -447,6 +472,7 @@ function Api.create(ctx)
 			"playEmote(id, {rig, loop}) / stopAnimation()",
 			"saveOutfit(name, {where='pc'|'place', rig, includeCustom}) / listOutfits(where?) / applyOutfit(nameOrId, {where, rig})",
 			"shareCode(rig?, name?) / importCode(code, {apply=true, rig})",
+			"on('changed'|'animation', fn) -> disconnect()",
 			"open('market'|'edit'|'avatars')",
 		}, "\n")
 	end)

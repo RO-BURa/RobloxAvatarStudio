@@ -515,6 +515,16 @@ local EN: { [string]: string } = {
 	["둘러보기"] = "Browse",
 	["불러오지 못함: "] = "Couldn't load: ",
 	["%d개 · 끝"] = "%d items · end",
+	["생성"] = "Create",
+	["생성했음: "] = "Created: ",
+	["파일 구조 보기"] = "View file structure",
+	["불러온 곳: "] = "Source: ",
+	["파일 구조"] = "File structure",
+	["--[[ Avatar Studio: %s (%s) · 미리보기 전용, 실행되지 않으며 탭을 닫으면 지워집니다 ]]\n"] = "--[[ Avatar Studio: %s (%s) · preview only, never runs, deleted when you close the tab ]]\n",
+	["인스턴스 %d개 · 스크립트 %d개"] = "%d instances · %d scripts",
+	["더블클릭: 스크립트 보기 (실행되지 않음)"] = "Double-click: view the script (it does not run)",
+	["너무 많아서 일부만 표시 — 접어서 보세요"] = "Too many to show all — collapse some",
+	["스크립트는 더블클릭해서 볼 수 있음"] = "Double-click a script to view it",
 }
 
 -- word-order changes that plain fragment replacement can't express

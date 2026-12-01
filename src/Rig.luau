@@ -1627,17 +1627,28 @@ end
 -- textures are asset ids, not data, so real rigs stay far below these.
 Rig.MAX_EXTRAS_CHARS = 24 * 1024 * 1024
 Rig.MAX_INSTANCES = 20000
+Rig.MAX_DEPTH = 64 -- a rig is ~10 deep; Studio has crashed on chains of a few hundred
 
 function Rig.withinLimits(list: { Instance }): boolean
-	local n = 0
+	local n, deepest = 0, 0
 	for _, inst in list do
-		n += 1 + #inst:GetDescendants()
+		local descendants = inst:GetDescendants()
+		n += 1 + #descendants
+		-- depth with a memo (parents come before children in GetDescendants)
+		local depth = { [inst] = 1 }
+		for _, d in descendants do
+			local dd = (depth[d.Parent :: Instance] or 0) + 1
+			depth[d] = dd
+			if dd > deepest then
+				deepest = dd
+			end
+		end
 	end
-	if n > Rig.MAX_INSTANCES then
+	if n > Rig.MAX_INSTANCES or deepest > Rig.MAX_DEPTH then
 		for _, inst in list do
 			inst:Destroy()
 		end
-		warn(("[Avatar Studio] refused saved data with %d instances (limit %d)"):format(n, Rig.MAX_INSTANCES))
+		warn(("[Avatar Studio] refused saved data: %d instances, %d levels deep (limits %d, %d)"):format(n, deepest, Rig.MAX_INSTANCES, Rig.MAX_DEPTH))
 		return false
 	end
 	return true
@@ -1653,6 +1664,11 @@ function Rig.unpackExtras(b64: string?): { Instance }
 	end
 	if (Util.rbxmInstanceCount(bytes) or 0) > Rig.MAX_INSTANCES then
 		warn("[Avatar Studio] refused saved data: too many instances")
+		return {}
+	end
+	local okD, depth = pcall(Util.rbxmMaxDepth, bytes)
+	if okD and (depth or 0) > Rig.MAX_DEPTH then
+		warn(("[Avatar Studio] refused saved data: nested %d levels deep (limit %d)"):format(depth, Rig.MAX_DEPTH))
 		return {}
 	end
 	local ok, list = pcall(function()

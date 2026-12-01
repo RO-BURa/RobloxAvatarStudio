@@ -179,7 +179,11 @@ function Preview.new(parent: Instance, opts)
 		part.CastShadow = false
 		part.Transparency = 1
 		part.Size = Vector3.new(w, 0.05, w)
-		part.CFrame = CFrame.new(cf.Position.X, bottom - 0.02, cf.Position.Z)
+		-- under the body, not the bounding box (a held sword or wings shift that):
+		-- X/Z from the HumanoidRootPart when there is one, height unchanged
+		local hrp = m:FindFirstChild("HumanoidRootPart")
+		local at = if hrp and hrp:IsA("BasePart") then hrp.Position else cf.Position
+		part.CFrame = CFrame.new(at.X, bottom - 0.02, at.Z)
 		local decal = Instance.new("Decal")
 		decal.Face = Enum.NormalId.Top
 		decal.Texture = SHADOW_TEXTURE

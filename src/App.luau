@@ -155,7 +155,9 @@ return function(plugin, hostOpts)
 	-- e.g. inside the plugin itself, can't be opened in the editor at all).
 	---------------------------------------------------------------------------
 	local TEMP_FOLDER = "AvatarStudio_Temp"
-	function ctx.openTempScript(name: string, source: string, onClose: ((string) -> ())?)
+	-- className: script class to show it as (Script / LocalScript / ModuleScript, or
+	-- anything else Studio can create); falls back to ModuleScript. Never enabled.
+	function ctx.openTempScript(name: string, source: string, onClose: ((string) -> ())?, className: string?)
 		local ScriptEditorService = game:GetService("ScriptEditorService")
 		local CoreGui = game:GetService("CoreGui")
 		local folder = CoreGui:FindFirstChild(TEMP_FOLDER)
@@ -168,7 +170,16 @@ return function(plugin, hostOpts)
 		if old then
 			old:Destroy()
 		end
-		local s = Instance.new("ModuleScript")
+		local okNew, s = pcall(Instance.new, className or "ModuleScript")
+		if not okNew or not s:IsA("LuaSourceContainer") then
+			if okNew and s then
+				s:Destroy()
+			end
+			s = Instance.new("ModuleScript")
+		end
+		pcall(function()
+			(s :: any).Enabled = false
+		end)
 		s.Name = name
 		s.Parent = folder
 		local ok = pcall(function()

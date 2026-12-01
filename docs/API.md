@@ -97,6 +97,19 @@ for _, item in hats do print(item.id, item.name, item.price) end
 | `shareCode(rig?, name?)` | an `AVS1:...` code with custom accessories and tools (and the whole model for a non-standard rig) |
 | `importCode(code, opts?)` | `{description, name}`. `opts`: `apply` (default `true`), `rig`, `keepScripts` (default `false`: scripts inside the code's custom items are removed) |
 
+## Events
+
+| Call | Returns |
+|---|---|
+| `on(event, callback)` | a function that disconnects. `event`: `"changed"` (the target rig, the selected rigs or their look changed) or `"animation"` (callback gets `{playing, paused, name, loop, speed}`). Errors in the callback are caught and warned |
+
+```lua
+local ok, disconnect = api.on("changed", function()
+	print("target:", select(2, api.getTarget()))
+end)
+-- later: disconnect()
+```
+
 ## UI
 
 | Call | Returns |
