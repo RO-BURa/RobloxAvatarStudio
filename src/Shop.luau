@@ -3,6 +3,7 @@
 -- and item rows, result grids, item page, filter modal, pill popovers, side menu,
 -- settings.
 local StudioService = game:GetService("StudioService")
+local Players = game:GetService("Players")
 
 local UI = require(script.Parent.UI)
 local Theme = require(script.Parent.Theme)
@@ -13,6 +14,7 @@ local Preview = require(script.Parent.Preview)
 local Anim = require(script.Parent.Anim)
 
 local MIN_CELL = 92
+local MAX_CELL = 125 -- cards never grow past this; another column is added instead
 local GAP = 10
 local FOOTER_H = 32
 local HEADER_H = 84
@@ -202,6 +204,9 @@ function Shop.mount(gui: GuiObject, ctx)
 			ScaleType = Enum.ScaleType.Fit,
 			Parent = thumb,
 		})
+		if item.Limited or item.InGameOnly then
+			UI.itemTag(thumb, item)
+		end
 		local badge = UI.box(thumb, "accent", { Size = UDim2.fromOffset(20, 20), Position = UDim2.fromOffset(5, 5), Visible = false }, 10)
 		UI.icon(badge, { name = "check", size = 14, color = "onAccent", position = UDim2.fromOffset(3, 3) })
 
@@ -274,7 +279,11 @@ function Shop.mount(gui: GuiObject, ctx)
 			favIcon.TextColor3 = Theme.c(if isFav then "accent" else "text")
 			fav.Visible = isFav or hovered
 			wear.Visible = hovered and supported and mode ~= "remove"
-			UI.setIcon(wearIcon, if Anim.isEmote(item) then "play-small" elseif on then "x" else "shirt")
+			local playing = Anim.isEmote(item) and Anim.isPlayingKey(Anim.emoteKey(item)) and not Anim.state.paused
+			UI.setIcon(wearIcon, if playing then "pause-small" elseif Anim.isEmote(item) then "play-small" elseif on then "x" else "shirt")
+			if playing then
+				wear.Visible = true -- keep the pause button up while it plays
+			end
 			wearIcon.TextColor3 = Theme.c("text")
 			name.TextColor3 = Theme.c(if supported then "text" else "text3")
 		end
@@ -375,7 +384,7 @@ function Shop.mount(gui: GuiObject, ctx)
 			Parent = grid,
 		})
 		local function cols()
-			return math.max(2, math.floor((grid.AbsoluteSize.X + GAP) / (MIN_CELL + GAP)))
+			return math.max(2, math.ceil((grid.AbsoluteSize.X + GAP) / (MAX_CELL + GAP)))
 		end
 		local function fit()
 			local width = grid.AbsoluteSize.X
@@ -413,6 +422,7 @@ function Shop.mount(gui: GuiObject, ctx)
 			maxPrice = Store.pref("priceMax"),
 			freeOnly = Store.pref("freeOnly"),
 			includeOffsale = Store.pref("includeOffsale"),
+			limitedOnly = Store.pref("limitedOnly"),
 			excludeRoblox = mode == "community",
 			filter = canUse,
 		}
@@ -424,7 +434,11 @@ function Shop.mount(gui: GuiObject, ctx)
 
 	local function priceSummary(): string
 		if Store.pref("freeOnly") then
-			return "무료"
+			return if Store.pref("limitedOnly") then "무료 · 리미티드" else "무료"
+		end
+		if Store.pref("limitedOnly") then
+			local lo0, hi0 = Store.pref("minPrice"), Store.pref("priceMax")
+			return if lo0 <= 0 and not Catalog.hasMaxPrice(hi0) then "리미티드" else ("리미티드 · %d~%s"):format(lo0, if Catalog.hasMaxPrice(hi0) then tostring(hi0) else "")
 		end
 		local lo, hi = Store.pref("minPrice"), Store.pref("priceMax")
 		if lo <= 0 and not Catalog.hasMaxPrice(hi) then
@@ -443,6 +457,116 @@ function Shop.mount(gui: GuiObject, ctx)
 			return Store.pref("creatorName")
 		end
 		return "전체"
+	end
+
+	---------------------------------------------------------------------------
+	-- Roblox links (typed in the search box, or inside item descriptions)
+	---------------------------------------------------------------------------
+	local function showCreator(name: string, id: number, kind: string)
+		Store.setPref("creatorMode", "name")
+		Store.setPref("creatorName", name)
+		Store.setPref("creatorId", id)
+		Store.setPref("creatorType", kind)
+		searchBox.Text = ""
+		navigate({ kind = "results", spec = currentSpec({ keyword = "" }), title = name })
+	end
+
+	-- { name, thumb, action } for a parsed link (yields), or nil
+	local function resolveLink(link)
+		if link.kind == "catalog" or link.kind == "bundle" then
+			local itemType = if link.kind == "bundle" then "Bundle" else "Asset"
+			local full = Catalog.itemDetails(link.id, itemType)
+			if not full then
+				return nil
+			end
+			return {
+				name = full.Name,
+				sub = if link.kind == "bundle" then "번들" else (Rig.TYPE_LABEL[full.AssetType] or tostring(full.AssetType or "")),
+				thumb = Catalog.thumb(full, 150),
+				action = "자세히 보기",
+				open = function()
+					openItem(full)
+				end,
+			}
+		elseif link.kind == "user" then
+			local ok, name = Util.pcallRetry(Players.GetNameFromUserIdAsync, Players, link.id)
+			if not ok then
+				return nil
+			end
+			return {
+				name = "@" .. name,
+				sub = "유저",
+				thumb = ("rbxthumb://type=AvatarHeadShot&id=%d&w=150&h=150"):format(link.id),
+				action = "만든 아이템 보기",
+				open = function()
+					showCreator(name, link.id, "User")
+				end,
+			}
+		elseif link.kind == "group" then
+			local name = Catalog.groupName(link.id)
+			if not name then
+				return nil
+			end
+			return {
+				name = name,
+				sub = "그룹",
+				thumb = ("rbxthumb://type=GroupIcon&id=%d&w=150&h=150"):format(link.id),
+				action = "만든 아이템 보기",
+				open = function()
+					showCreator(name, link.id, "Group")
+				end,
+			}
+		end
+		return nil
+	end
+
+	-- "Were you looking for this?" box for one link; share links get a note
+	local function linkCard(parent, link, order, title)
+		local box = UI.box(parent, "surface", { Size = UDim2.new(1, 0, 0, 64), LayoutOrder = order }, 10)
+		if link.kind == "share" then
+			box.Size = UDim2.new(1, 0, 0, 0)
+			box.AutomaticSize = Enum.AutomaticSize.Y
+			UI.padding(box, 12, 12, 10, 10)
+			UI.label(box, {
+				text = "공유 링크는 플러그인에서 열 수 없어요 (로그인한 요청이 필요함). 브라우저에서 열고 주소창의 링크를 붙여넣으세요.",
+				textSize = 12,
+				color = "text2",
+				wrap = true,
+				autoY = true,
+			})
+			return box
+		end
+		local th = UI.skeleton(box, { Size = UDim2.fromOffset(48, 48), Position = UDim2.fromOffset(8, 8) }, 8)
+		local titleL = UI.label(box, { text = title or "이걸 찾고 있었나요?", textSize = 11, color = "text3", position = UDim2.fromOffset(66, 8), size = UDim2.new(1, -190, 0, 14) })
+		local nameL = UI.label(box, { text = "불러오는 중...", weight = "SemiBold", textSize = 13, position = UDim2.fromOffset(66, 24), size = UDim2.new(1, -190, 0, 18) })
+		local subL = UI.label(box, { text = "", textSize = 11, color = "text3", position = UDim2.fromOffset(66, 42), size = UDim2.new(1, -190, 0, 14) })
+		local _ = titleL
+		task.spawn(function()
+			local r = resolveLink(link)
+			if not box.Parent then
+				return
+			end
+			if not r then
+				nameL.Text = "찾을 수 없음"
+				return
+			end
+			th:Destroy()
+			local img = UI.box(box, "thumb", { Size = UDim2.fromOffset(48, 48), Position = UDim2.fromOffset(8, 8) }, 8)
+			UI.new("ImageLabel", { BackgroundTransparency = 1, Image = r.thumb, Size = UDim2.fromScale(1, 1), Parent = img })
+			nameL.Text = r.name
+			subL.Text = r.sub
+			UI.button(box, {
+				text = r.action,
+				kind = "primary",
+				autoX = true,
+				size = UDim2.new(0, 0, 0, 30),
+				position = UDim2.new(1, -10, 0.5, 0),
+				anchor = Vector2.new(1, 0.5),
+				textSize = 12,
+				onClick = r.open,
+			})
+		end)
+		return box
 	end
 
 	local function sortSection(parent, order, onChange)
@@ -565,6 +689,15 @@ function Shop.mount(gui: GuiObject, ctx)
 			order = 4,
 			onChange = function(v)
 				Store.setPref("includeOffsale", v)
+				onChange()
+			end,
+		})
+		UI.checkbox(holder, {
+			label = "리미티드만",
+			value = Store.pref("limitedOnly"),
+			order = 5,
+			onChange = function(v)
+				Store.setPref("limitedOnly", v)
 				onChange()
 			end,
 		})
@@ -710,6 +843,12 @@ function Shop.mount(gui: GuiObject, ctx)
 			end)
 		end
 
+		if view.kind == "results" and view.spec and (view.spec.keyword or "") ~= "" then
+			local links = Catalog.parseLinks(view.spec.keyword)
+			if links[1] then
+				linkCard(scroll, links[1], 5)
+			end
+		end
 		local countLabel = UI.label(scroll, { text = "불러오는 중...", textSize = 13, color = "text2", order = 5 })
 		local grid = makeGrid(scroll, 6)
 		local emptyLabel = UI.label(scroll, { text = "", textSize = 13, color = "text3", wrap = true, autoY = true, order = 7, align = Enum.TextXAlignment.Center })
@@ -1292,6 +1431,110 @@ function Shop.mount(gui: GuiObject, ctx)
 		end
 		metaRefresh()
 
+		-- limited / in-game-only details, and the resale price chart on request
+		local limitedBox = UI.frame(scroll, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 5, Visible = false })
+		UI.list(limitedBox, 6)
+		local function drawChart(holder, data)
+			UI.clear(holder)
+			local points = data.points
+			if #points == 0 then
+				UI.label(holder, { text = "가격 기록 없음", textSize = 12, color = "text3", order = 1 })
+				return
+			end
+			local first = math.max(1, #points - 89) -- last 90 days at most
+			local maxP = 0
+			for i = first, #points do
+				maxP = math.max(maxP, points[i].price)
+			end
+			UI.label(holder, {
+				text = ("최고 R$ %s · 평균 R$ %s · %d일"):format(Util.formatNumber(maxP), Util.formatNumber(math.floor(data.average or 0)), #points - first + 1),
+				textSize = 12,
+				color = "text2",
+				order = 1,
+			})
+			local plot = UI.box(holder, "surface", { Size = UDim2.new(1, 0, 0, 110), LayoutOrder = 2, ClipsDescendants = true }, 6)
+			local n = #points - first + 1
+			for i = first, #points do
+				local p = points[i]
+				local h = if maxP > 0 then math.max(p.price / maxP, 0.02) else 0.02
+				local bar = UI.new("Frame", {
+					BorderSizePixel = 0,
+					BackgroundColor3 = Theme.accent(),
+					AnchorPoint = Vector2.new(0, 1),
+					Position = UDim2.new((i - first) / n, 1, 1, 0),
+					Size = UDim2.new(1 / n, -2, h, 0),
+					Parent = plot,
+				})
+				UI.tooltip(bar, ("%s · R$ %s%s"):format(
+					DateTime.fromUnixTimestamp(p.time):FormatUniversalTime("YYYY-MM-DD", "en-us"),
+					Util.formatNumber(p.price),
+					if p.volume then ("  (%s개 거래)"):format(Util.formatNumber(p.volume)) else ""
+				))
+			end
+		end
+		local function limitedRefresh()
+			UI.clear(limitedBox)
+			limitedBox.Visible = item.Limited ~= nil or item.InGameOnly == true
+			if not limitedBox.Visible then
+				return
+			end
+			local line = UI.frame(limitedBox, { Size = UDim2.new(1, 0, 0, 20), LayoutOrder = 1 })
+			UI.list(line, 6, true, Enum.VerticalAlignment.Center)
+			local tag = UI.itemTag(line, item)
+			tag.AnchorPoint = Vector2.zero
+			tag.Position = UDim2.new()
+			tag.LayoutOrder = 1
+			local parts = {}
+			if item.Limited then
+				table.insert(parts, if item.Limited == "LimitedU" then "리미티드 U" else "리미티드")
+				if item.Remaining and item.Total then
+					table.insert(parts, if item.Remaining > 0
+						then ("남은 수량 %s / %s"):format(Util.formatNumber(item.Remaining), Util.formatNumber(item.Total))
+						else ("매진 (%s개)"):format(Util.formatNumber(item.Total)))
+				end
+				if item.Resale then
+					table.insert(parts, "재판매가")
+				end
+			end
+			if item.InGameOnly then
+				table.insert(parts, "게임 안에서만 받을 수 있음")
+			end
+			UI.label(line, { text = table.concat(parts, " · "), textSize = 12, color = "text2", autoX = true, size = UDim2.new(0, 0, 1, 0), order = 2 })
+			if item.Limited then
+				local chartHolder = UI.frame(limitedBox, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 3 })
+				UI.list(chartHolder, 4)
+				local loadBtn
+				loadBtn = UI.button(limitedBox, {
+					text = "가격 차트 불러오기",
+					icon = "chart-line",
+					kind = "secondary",
+					autoX = true,
+					size = UDim2.new(0, 0, 0, 28),
+					textSize = 12,
+					order = 2,
+					onClick = function()
+						loadBtn.inst.Visible = false
+						UI.label(chartHolder, { text = "불러오는 중...", textSize = 12, color = "text3" })
+						UI.skeleton(chartHolder, { Size = UDim2.new(1, 0, 0, 110), LayoutOrder = 2 }, 6)
+						task.spawn(function()
+							local data, err = Catalog.resaleData(item)
+							if my ~= viewToken then
+								return
+							end
+							if not data then
+								UI.clear(chartHolder)
+								UI.label(chartHolder, { text = "가격 기록을 불러오지 못함: " .. tostring(err), textSize = 12, color = "error", wrap = true, autoY = true })
+								loadBtn.inst.Visible = true
+								return
+							end
+							drawChart(chartHolder, data)
+						end)
+					end,
+				})
+			end
+		end
+		limitedRefresh()
+
 		-- [입어보기] [bookmark] [...]
 		local actions = UI.frame(scroll, { Size = UDim2.new(1, 0, 0, 34), LayoutOrder = 6 })
 		local wear = UI.button(actions, {
@@ -1367,24 +1610,7 @@ function Shop.mount(gui: GuiObject, ctx)
 				end)
 				-- plugins can't write the clipboard: show the link selected, ready for Ctrl+C
 				entry(4, "two-stacked-squares", "링크 복사", function()
-					local url = ("https://www.roblox.com/%s/%d"):format(if item.ItemType == "Bundle" then "bundles" else "catalog", item.Id)
-					local modal = UI.modal(root, { title = "링크 복사", width = 380, height = 190, footer = true })
-					UI.label(modal.body, { text = "Ctrl+C 로 복사하세요", textSize = 12, color = "text2", order = 1 })
-					local box = UI.input(modal.body, { text = url, order = 2, size = UDim2.new(1, 0, 0, 32), textSize = 13 })
-					box.ClearTextOnFocus = false
-					local function selectAll()
-						box:CaptureFocus()
-						box.CursorPosition = #box.Text + 1
-						box.SelectionStart = 1
-					end
-					box:GetPropertyChangedSignal("Text"):Connect(function()
-						if box.Text ~= url then
-							box.Text = url -- read-only but selectable
-						end
-					end)
-					UI.button(modal.footer, { text = "다시 선택", kind = "secondary", size = UDim2.new(0, 110, 1, 0), onClick = selectAll })
-					UI.button(modal.footer, { text = "닫기", kind = "primary", size = UDim2.new(0, 90, 1, 0), position = UDim2.new(1, 0, 0, 0), anchor = Vector2.new(1, 0), onClick = modal.close })
-					task.defer(selectAll)
+					ctx.showLink(root, ("https://www.roblox.com/%s/%d"):format(if item.ItemType == "Bundle" then "bundles" else "catalog", item.Id))
 				end)
 				entry(3, "magnifying-glass", "이 크리에이터의 다른 아이템", function()
 					if item.CreatorName then
@@ -1489,8 +1715,27 @@ function Shop.mount(gui: GuiObject, ctx)
 		for _ = 1, 5 do
 			UI.skeleton(includedSkeleton, { Size = UDim2.fromOffset(56, 56) }, 6)
 		end
+		desc.RichText = true
+		local descLinks = UI.frame(scroll, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 9 })
+		UI.list(descLinks, 6)
+		local linksShown = false
 		local function fillDesc()
-			desc.Text = (item.Description or ""):gsub("\r", "")
+			local text = string.gsub(item.Description or "", "\r", "")
+			text = string.gsub(text, "[<>&]", { ["<"] = "&lt;", [">"] = "&gt;", ["&"] = "&amp;" })
+			-- links look like links (underlined, accent colour)
+			local accent = Theme.accent():ToHex()
+			text = string.gsub(text, "(https?://[^%s]+)", ('<font color="#%s"><u>%%1</u></font>'):format(accent))
+			desc.Text = text
+			if not linksShown then
+				local links = Catalog.parseLinks(item.Description)
+				for i, link in links do
+					if i > 4 then
+						break
+					end
+					linksShown = true
+					linkCard(descLinks, link, i, "설명 속 링크")
+				end
+			end
 		end
 		fillDesc()
 
@@ -1508,6 +1753,7 @@ function Shop.mount(gui: GuiObject, ctx)
 					end
 					item._full = true
 					metaRefresh()
+					limitedRefresh()
 					fillDesc()
 				end
 			end
@@ -2338,6 +2584,12 @@ function Shop.mount(gui: GuiObject, ctx)
 	end
 	conn(Rig.changed:Connect(updateTarget))
 	conn(Store.changed:Connect(function()
+		for card in liveCards do
+			card.update()
+		end
+	end))
+	-- emote cards show play / pause
+	conn(Anim.changed:Connect(function()
 		for card in liveCards do
 			card.update()
 		end

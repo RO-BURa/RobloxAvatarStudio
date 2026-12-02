@@ -1201,4 +1201,70 @@ function UI.skeletonCards(grid: Instance, n: number, startOrder: number?): () ->
 	end
 end
 
+-------------------------------------------------------------------------------
+-- Item tags: Roblox's limited icon (with "#" for serialized / collectible
+-- limiteds, like the Roblox UI) and an "in-game" tag for items that are only
+-- handed out inside experiences.
+-------------------------------------------------------------------------------
+UI.LIMITED_ICON = { Image = "rbxassetid://79631388640574", ImageRectOffset = Vector2.new(232, 462), ImageRectSize = Vector2.new(32, 32) }
+
+function UI.itemTag(thumb: GuiObject, item, z: number?): Frame
+	local tag = UI.new("Frame", {
+		Name = "ItemTag",
+		BackgroundColor3 = Color3.new(0, 0, 0),
+		BackgroundTransparency = 0.35,
+		AutomaticSize = Enum.AutomaticSize.X,
+		Size = UDim2.fromOffset(0, 18),
+		AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.new(0, 4, 1, -4),
+		ZIndex = z or 3,
+		Parent = thumb,
+	})
+	UI.corner(tag, 5)
+	UI.padding(tag, 3, 5, 0, 0)
+	UI.list(tag, 2, true, Enum.VerticalAlignment.Center)
+	if item.Limited then
+		UI.new("ImageLabel", {
+			BackgroundTransparency = 1,
+			Image = UI.LIMITED_ICON.Image,
+			ImageRectOffset = UI.LIMITED_ICON.ImageRectOffset,
+			ImageRectSize = UI.LIMITED_ICON.ImageRectSize,
+			Size = UDim2.fromOffset(14, 14),
+			ZIndex = (z or 3) + 1,
+			LayoutOrder = 1,
+			Parent = tag,
+		})
+		if item.Limited == "LimitedU" then
+			UI.new("TextLabel", {
+				BackgroundTransparency = 1,
+				Text = "#",
+				FontFace = UI.font("Bold"),
+				TextSize = 12,
+				TextColor3 = Color3.fromRGB(255, 255, 255),
+				AutomaticSize = Enum.AutomaticSize.X,
+				Size = UDim2.fromOffset(0, 14),
+				ZIndex = (z or 3) + 1,
+				LayoutOrder = 2,
+				Parent = tag,
+			})
+		end
+	end
+	if item.InGameOnly then
+		local l = UI.new("TextLabel", {
+			BackgroundTransparency = 1,
+			Text = "게임",
+			FontFace = UI.font("SemiBold"),
+			TextSize = 11,
+			TextColor3 = Color3.fromRGB(255, 255, 255),
+			AutomaticSize = Enum.AutomaticSize.X,
+			Size = UDim2.fromOffset(0, 14),
+			ZIndex = (z or 3) + 1,
+			LayoutOrder = 3,
+			Parent = tag,
+		})
+		local _ = l
+	end
+	return tag
+end
+
 return UI

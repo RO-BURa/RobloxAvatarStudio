@@ -140,6 +140,28 @@ function Main.mount(gui: GuiObject, ctx)
 		return row, titleButton
 	end
 
+	-- Plugins can't write the clipboard: show a link selected, ready for Ctrl+C.
+	function ctx.showLink(pageRoot: GuiObject, url: string)
+		local modal = UI.modal(pageRoot, { title = "링크 복사", width = 380, height = 190, footer = true })
+		UI.label(modal.body, { text = "Ctrl+C 로 복사하세요", textSize = 12, color = "text2", order = 1 })
+		local box = UI.input(modal.body, { text = url, order = 2, size = UDim2.new(1, 0, 0, 32), textSize = 13 })
+		box.ClearTextOnFocus = false
+		local function selectAll()
+			box:CaptureFocus()
+			box.CursorPosition = #box.Text + 1
+			box.SelectionStart = 1
+		end
+		box:GetPropertyChangedSignal("Text"):Connect(function()
+			if box.Text ~= url then
+				box.Text = url -- read-only but selectable
+			end
+		end)
+		UI.button(modal.footer, { text = "다시 선택", kind = "secondary", size = UDim2.new(0, 110, 1, 0), onClick = selectAll })
+		UI.button(modal.footer, { text = "닫기", kind = "primary", size = UDim2.new(0, 90, 1, 0), position = UDim2.new(1, 0, 0, 0), anchor = Vector2.new(1, 0), onClick = modal.close })
+		task.defer(selectAll)
+		return modal
+	end
+
 	-- Footer of every page: target rig name on the left, "+" (new rig) on the
 	-- right, status messages in between. Returns the status object.
 	function ctx.rigFooter(footer: GuiObject, pageRoot: GuiObject)

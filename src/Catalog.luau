@@ -171,12 +171,65 @@ function Catalog.sub(cat, subId: string?)
 	return nil
 end
 
+-- Limited / collectible items and where an item can be bought. Fills:
+--   Limited   = "Limited" | "LimitedU" (LimitedUnique or a new-style Collectible)
+--   Resale    = true when the price shown is the lowest resale price
+--   InGameOnly= true when it's only obtainable inside experiences
+--   Remaining, Total, CollectibleItemId
+-- and fixes Price / OffSale: a limited with no stock left and no resellers
+-- reports Price = 0, which isn't "free".
+local function applyRestrictions(item, raw, k)
+	local restrictions = raw[k.restrictions]
+	local set = {}
+	if type(restrictions) == "table" then
+		for _, r in restrictions do
+			set[tostring(r)] = true
+		end
+	end
+	if set.LimitedUnique or set.Collectible then
+		item.Limited = "LimitedU"
+	elseif set.Limited then
+		item.Limited = "Limited"
+	end
+	local sale = raw[k.saleLocation]
+	item.SaleLocation = if type(sale) == "string" then sale else nil
+	item.InGameOnly = item.SaleLocation ~= nil and not string.find(item.SaleLocation, "Shop", 1, true)
+	item.Remaining = tonumber(raw[k.remaining])
+	item.Total = tonumber(raw[k.total])
+	item.CollectibleItemId = raw[k.collectibleId]
+	item.PriceStatus = raw[k.priceStatus]
+	if item.Limited then
+		local resale = tonumber(raw[k.resale])
+		local stockLeft = item.Remaining ~= nil and item.Remaining > 0 and item.PriceStatus ~= "Off Sale"
+		if stockLeft and item.Price ~= nil then
+			item.OffSale = false
+		-- HasResellers is sometimes false while a resale price is listed (Valkyrie
+		-- Helm): the price is what counts
+		elseif resale and resale > 0 then
+			item.Price, item.OffSale, item.Resale = resale, false, true
+		elseif item.Total and not stockLeft then
+			item.Price, item.OffSale = nil, true -- sold out, nobody reselling
+		end
+	end
+	return item
+end
+local ENGINE_KEYS = {
+	restrictions = "ItemRestrictions", saleLocation = "SaleLocationType", remaining = "UnitsAvailableForConsumption",
+	total = "TotalQuantity", collectibleId = "CollectibleItemId", priceStatus = "PriceStatus",
+	resale = "LowestResalePrice", hasResellers = "HasResellers",
+}
+local WEB_KEYS = {
+	restrictions = "itemRestrictions", saleLocation = "saleLocationType", remaining = "unitsAvailableForConsumption",
+	total = "totalQuantity", collectibleId = "collectibleItemId", priceStatus = "priceStatus",
+	resale = "lowestResalePrice", hasResellers = "hasResellers",
+}
+
 local function normalize(raw)
 	local price = raw.Price
 	if price == nil then
 		price = raw.LowestPrice
 	end
-	return {
+	return applyRestrictions({
 		Id = raw.Id,
 		ItemType = raw.ItemType or "Asset",
 		Name = raw.Name or ("#" .. tostring(raw.Id)),
@@ -190,7 +243,7 @@ local function normalize(raw)
 		BundledItems = raw.BundledItems,
 		CreatorTargetId = raw.CreatorTargetId,
 		OffSale = price == nil,
-	}
+	}, raw, ENGINE_KEYS)
 end
 Catalog.normalize = normalize
 
@@ -232,7 +285,7 @@ local function normalizeWeb(raw)
 	if price == nil then
 		price = raw.lowestPrice
 	end
-	return {
+	return applyRestrictions({
 		Id = raw.id,
 		ItemType = if isBundle then "Bundle" else "Asset",
 		Name = raw.name or ("#" .. tostring(raw.id)),
@@ -245,7 +298,7 @@ local function normalizeWeb(raw)
 		FavoriteCount = raw.favoriteCount,
 		Description = raw.description,
 		OffSale = price == nil,
-	}
+	}, raw, WEB_KEYS)
 end
 
 local creatorIdCache = {}
@@ -329,6 +382,9 @@ function Catalog.searchWeb(spec, node, keep)
 	if spec.keyword and spec.keyword ~= "" then
 		baseUrl ..= "&Keyword=" .. HttpService:UrlEncode(spec.keyword)
 	end
+	if spec.limitedOnly then
+		baseUrl ..= "&SalesTypeFilter=2" -- collectibles
+	end
 
 	local tIndex, cursor = 1, nil
 	local function fetchPage()
@@ -406,8 +462,13 @@ local BUNDLE_ONLY = { DynamicHead = true, Head = true, Torso = true, LeftArm = t
 function Catalog.priceText(item): string
 	if item.OffSale and BUNDLE_ONLY[item.AssetType or ""] then
 		return "번들 전용"
+	elseif item.OffSale and item.Limited then
+		return "재판매자 없음"
 	elseif item.OffSale then
 		return "판매 중지"
+	elseif item.InGameOnly then
+		-- the catalog lists these as free, but they're handed out inside a game
+		return if (item.Price or 0) == 0 then "게임에서 무료" else "게임 전용"
 	elseif (item.Price or 0) == 0 then
 		return "무료"
 	end
@@ -445,6 +506,9 @@ function Catalog.search(spec)
 	-- single body parts are only sold inside bundles, so their category always includes off-sale
 	local includeOffsale = spec.includeOffsale == true or (node ~= nil and node.offsale == true)
 	params.IncludeOffSale = includeOffsale
+	if spec.limitedOnly then
+		params.SalesTypeFilter = Enum.SalesTypeFilter.Collectibles
+	end
 	if spec.creator and spec.creator ~= "" then
 		params.CreatorName = spec.creator
 	elseif spec.excludeRoblox then
@@ -470,6 +534,9 @@ function Catalog.search(spec)
 			return false
 		end
 		if spec.excludeRoblox and item.CreatorName == "Roblox" then
+			return false
+		end
+		if spec.limitedOnly and not item.Limited then
 			return false
 		end
 		if item.OffSale then
@@ -624,6 +691,91 @@ function Catalog.bundlesForAssets(ids: { number })
 		end
 	end
 	return candidates
+end
+
+-- Roblox links in text (search box, item descriptions).
+-- { {kind = "catalog" | "bundle" | "user" | "group" | "share", id = number?, url = string} }
+local LINK_PATTERNS = {
+	{ "catalog", "roblox%.com/catalog/(%d+)" },
+	{ "bundle", "roblox%.com/bundles/(%d+)" },
+	{ "user", "roblox%.com/users/(%d+)" },
+	{ "group", "roblox%.com/groups/(%d+)" },
+	{ "group", "roblox%.com/communities/(%d+)" },
+}
+function Catalog.parseLinks(text: string?)
+	local out, seen = {}, {}
+	if type(text) ~= "string" or text == "" then
+		return out
+	end
+	local lower = string.lower(string.sub(text, 1, 20000))
+	for _, p in LINK_PATTERNS do
+		for id in string.gmatch(lower, p[2]) do
+			local key = p[1] .. id
+			local n = tonumber(id)
+			if n and not seen[key] then
+				seen[key] = true
+				table.insert(out, { kind = p[1], id = n })
+			end
+		end
+	end
+	-- share links (roblox.com/share?code=…, ro.blox.com/…) only resolve with a
+	-- signed-in POST request, so they're recognised but not opened
+	if string.find(lower, "roblox%.com/share%?") or string.find(lower, "ro%.blox%.com/") then
+		table.insert(out, { kind = "share" })
+	end
+	return out
+end
+
+-- Group name by id (public web API) or nil
+local groupNames = {}
+function Catalog.groupName(id: number): string?
+	if groupNames[id] then
+		return groupNames[id]
+	end
+	local ok, body = Util.pcallRetry(Relay.get, ("https://groups.roblox.com/v1/groups/%d"):format(id))
+	if not ok then
+		return nil
+	end
+	local okJ, data = Util.jsonDecode(body)
+	if okJ and type(data) == "table" and type(data.name) == "string" then
+		groupNames[id] = data.name
+		return data.name
+	end
+	return nil
+end
+
+-- Resale price history of a limited (public web API, through LocalRobloxRelay).
+-- { points = {{time, price, volume?}} oldest first, average } or nil, err
+function Catalog.resaleData(item)
+	local url = if type(item.CollectibleItemId) == "string" and item.CollectibleItemId ~= ""
+		then ("https://apis.roblox.com/marketplace-sales/v1/item/%s/resale-data"):format(HttpService:UrlEncode(item.CollectibleItemId))
+		else ("https://economy.roblox.com/v1/assets/%d/resale-data"):format(item.Id)
+	local ok, body = Util.pcallRetry(Relay.get, url)
+	if not ok then
+		return nil, tostring(body)
+	end
+	local okJ, data = Util.jsonDecode(body)
+	if not okJ or type(data) ~= "table" or type(data.priceDataPoints) ~= "table" then
+		return nil, "가격 기록 없음"
+	end
+	local volumes = {}
+	for _, v in (if type(data.volumeDataPoints) == "table" then data.volumeDataPoints else {}) do
+		if type(v) == "table" and type(v.date) == "string" then
+			volumes[v.date] = tonumber(v.value)
+		end
+	end
+	local points = {}
+	for _, p in data.priceDataPoints do
+		local value = type(p) == "table" and tonumber(p.value)
+		local okT, dt = pcall(DateTime.fromIsoDate, if type(p) == "table" then p.date else nil)
+		if value and okT and dt then
+			table.insert(points, { time = dt.UnixTimestamp, price = value, volume = volumes[p.date] })
+		end
+	end
+	table.sort(points, function(a, b)
+		return a.time < b.time
+	end)
+	return { points = points, average = tonumber(data.recentAveragePrice) }
 end
 
 function Catalog.itemDetails(id: number, itemType: string)

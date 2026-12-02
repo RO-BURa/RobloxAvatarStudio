@@ -385,13 +385,55 @@ function Editor.mount(gui: GuiObject, ctx)
 				Size = UDim2.fromScale(1, 1),
 				Parent = th,
 			})
-			names[w.id] = UI.label(row, { text = "#" .. w.id, weight = "Medium", textSize = 13, size = UDim2.new(1, -110, 0, 18), position = UDim2.fromOffset(56, 8) })
+			names[w.id] = UI.label(row, { text = "#" .. w.id, weight = "Medium", textSize = 13, size = UDim2.new(1, -130, 0, 18), position = UDim2.fromOffset(56, 8) })
 			UI.label(row, {
 				text = (Rig.TYPE_LABEL[w.assetType] or w.assetType) .. "  ·  " .. w.id,
 				textSize = 12,
 				color = "text2",
-				size = UDim2.new(1, -110, 0, 16),
+				size = UDim2.new(1, -130, 0, 16),
 				position = UDim2.fromOffset(56, 27),
+			})
+			-- ··· : open in the marketplace / copy link
+			local more
+			more = UI.iconButton(row, {
+				icon = "three-dots-horizontal",
+				size = 30,
+				position = UDim2.new(1, -42, 0.5, 0),
+				anchor = Vector2.new(1, 0.5),
+				tooltip = "열기 · 링크 복사",
+				onClick = function()
+					local pop = UI.popover(root, more.inst, { width = 210 })
+					local function entry(order, icon, text, fn)
+						UI.button(pop.panel, {
+							text = text,
+							icon = icon,
+							kind = "ghost",
+							align = Enum.HorizontalAlignment.Left,
+							size = UDim2.new(1, 0, 0, 32),
+							order = order,
+							textSize = 13,
+							onClick = function()
+								pop.close()
+								fn()
+							end,
+						})
+					end
+					entry(1, "shopping-basket", "마켓플레이스에서 열기", function()
+						task.spawn(function()
+							local item = Catalog.itemDetails(w.id, "Asset")
+							if item then
+								item.AssetType = item.AssetType or w.assetType
+								ctx.selectTab("market")
+								ctx.shop.openItem(item)
+							else
+								status.set("아이템 정보를 불러오지 못함", "error", 4)
+							end
+						end)
+					end)
+					entry(2, "two-stacked-squares", "링크 복사", function()
+						ctx.showLink(root, ("https://www.roblox.com/catalog/%d"):format(w.id))
+					end)
+				end,
 			})
 			UI.iconButton(row, {
 				icon = "x",

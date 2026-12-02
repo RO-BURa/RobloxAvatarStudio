@@ -26,6 +26,7 @@ local DEFAULT_PREFS = {
 	priceMax = -1, -- -1 = no upper limit (replaces the old maxPrice, where 1000 meant no limit)
 	freeOnly = false,
 	includeOffsale = false,
+	limitedOnly = false,
 	-- editor
 	limitScales = true,
 	-- windows
@@ -103,7 +104,7 @@ return function(plugin)
 	end
 
 	function Store.resetFilters()
-		for _, k in { "sort", "creatorMode", "creatorName", "minPrice", "priceMax", "freeOnly", "includeOffsale" } do
+		for _, k in { "sort", "creatorMode", "creatorName", "minPrice", "priceMax", "freeOnly", "includeOffsale", "limitedOnly" } do
 			data.prefs[k] = DEFAULT_PREFS[k]
 		end
 		Store.save()
@@ -119,6 +120,9 @@ return function(plugin)
 			Price = item.Price,
 			OffSale = item.OffSale,
 			CreatorName = item.CreatorName,
+			Limited = item.Limited,
+			InGameOnly = item.InGameOnly,
+			Resale = item.Resale,
 		}
 	end
 

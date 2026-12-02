@@ -895,7 +895,7 @@ function Avatars.mount(gui: GuiObject, ctx)
 	local lastOutfitSig = "" -- saved-avatar ids at the last render
 	local function grid(order: number)
 		local sec = UI.section(scroll, nil, order)
-		local head = UI.frame(sec, { Size = UDim2.new(1, 0, 0, 24), LayoutOrder = 0 })
+		local head = UI.frame(sec, { Size = UDim2.new(1, 0, 0, 20), LayoutOrder = 0 })
 		local title = UI.label(head, { text = "", weight = "Bold", textSize = 15, size = UDim2.new(1, -32, 1, 0) })
 		local sub = UI.label(sec, { text = "", textSize = 11, color = "text3", order = 1 })
 		local g = UI.frame(sec, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 2 })
@@ -1191,7 +1191,8 @@ function Avatars.mount(gui: GuiObject, ctx)
 		lastOutfitSig = table.concat(Store.outfitIds(), ",")
 		local outfits = Store.data.outfits
 		pcGrid.title.Text = ("PC에 저장한 아바타 (%d)"):format(#outfits)
-		pcGrid.sub.Text = "이 PC의 플러그인 설정 · 모든 플레이스에서 보임"
+		pcGrid.sub.Text = ""
+		pcGrid.sub.Visible = false
 		for i, o in outfits do
 			local function getExtras()
 				return o.extras
@@ -1216,7 +1217,7 @@ function Avatars.mount(gui: GuiObject, ctx)
 		UI.clear(placeGrid.grid)
 		local placed = Rig.placeOutfits()
 		placeGrid.title.Text = ("플레이스 아바타 (%d)"):format(#placed)
-		placeGrid.sub.Text = Rig.placePath() .. " · 플레이스와 함께 저장 (팀원과 공유)"
+		placeGrid.sub.Text = ("플레이스의 %s에 아바타가 저장됩니다."):format(Rig.placePath())
 		for i, d in placed do
 			local function getDesc()
 				local c = d:Clone()
