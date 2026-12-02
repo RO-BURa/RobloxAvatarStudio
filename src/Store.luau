@@ -27,6 +27,7 @@ local DEFAULT_PREFS = {
 	freeOnly = false,
 	includeOffsale = false,
 	limitedOnly = false,
+	filterAdvancedOpen = false,
 	-- editor
 	limitScales = true,
 	-- windows

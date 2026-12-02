@@ -32,7 +32,9 @@ jobs:
           echo "$RUNNER_TEMP/rojo" >> "$GITHUB_PATH"
 
       - name: Build
-        run: rojo build default.project.json -o AvatarStudio.rbxm
+        run: |
+          cp LICENSE src/License.txt  # the license shown in Settings, always the current one
+          rojo build default.project.json -o AvatarStudio.rbxm
 
       - name: Create release
         env:

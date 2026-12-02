@@ -12,6 +12,7 @@ local Util = require(script.Parent.Util)
 local Lang = require(script.Parent.Lang)
 local Preview = require(script.Parent.Preview)
 local Anim = require(script.Parent.Anim)
+local PriceChart = require(script.Parent.PriceChart)
 
 local MIN_CELL = 92
 local MAX_CELL = 125 -- cards never grow past this; another column is added instead
@@ -327,15 +328,11 @@ function Shop.mount(gui: GuiObject, ctx)
 			card.update()
 		end)
 		UI.tooltip(fav, "즐겨찾기")
-		UI.tooltip(wear, if Anim.isEmote(item) then "리그에서 재생 (Shift+클릭)" else "입기 / 벗기 (Shift+클릭)")
-		UI.tooltip(
-			thumb,
-			if mode == "remove"
-				then "클릭하면 벗음"
-				elseif Anim.isEmote(item) then "클릭: 자세히 · Shift+클릭: 재생"
-				elseif supported then "클릭: 자세히 · Shift+클릭: 입기/벗기"
-				else "리그에 입힐 수 없는 종류"
-		)
+		if mode == "remove" then
+			UI.tooltip(thumb, "클릭하면 벗음")
+		elseif not supported then
+			UI.tooltip(thumb, "리그에 입힐 수 없는 종류")
+		end
 		return card, cell
 	end
 
@@ -403,6 +400,9 @@ function Shop.mount(gui: GuiObject, ctx)
 	---------------------------------------------------------------------------
 	-- Filter state + shared filter sections (used by modal and popovers)
 	---------------------------------------------------------------------------
+	-- category picked in the filters' "advanced" part; applied by rerunWithFilters
+	local categoryOverride: string? = nil
+	local currentView = nil -- the view on screen (set by navigate below)
 	local function currentSpec(extra)
 		local creator, creatorId, creatorType = "", 0, ""
 		local mode = Store.pref("creatorMode")
@@ -536,6 +536,13 @@ function Shop.mount(gui: GuiObject, ctx)
 			})
 			return box
 		end
+		-- right-click: copy the link
+		box.InputBegan:Connect(function(io)
+			if io.UserInputType == Enum.UserInputType.MouseButton2 and link.url then
+				ctx.showLink(root, link.url)
+			end
+		end)
+		UI.tooltip(box, "우클릭: 링크 복사")
 		local th = UI.skeleton(box, { Size = UDim2.fromOffset(48, 48), Position = UDim2.fromOffset(8, 8) }, 8)
 		local titleL = UI.label(box, { text = title or "이걸 찾고 있었나요?", textSize = 11, color = "text3", position = UDim2.fromOffset(66, 8), size = UDim2.new(1, -190, 0, 14) })
 		local nameL = UI.label(box, { text = "불러오는 중...", weight = "SemiBold", textSize = 13, position = UDim2.fromOffset(66, 24), size = UDim2.new(1, -190, 0, 18) })
@@ -701,6 +708,44 @@ function Shop.mount(gui: GuiObject, ctx)
 				onChange()
 			end,
 		})
+		-- advanced: category (closed by default; open / closed is remembered)
+		local advBody
+		local advToggle
+		advToggle = UI.button(holder, {
+			text = "고급",
+			icon = if Store.pref("filterAdvancedOpen") then "chevron-small-up" else "chevron-small-down",
+			kind = "link",
+			autoX = true,
+			size = UDim2.new(0, 0, 0, 24),
+			textSize = 13,
+			order = 6,
+			onClick = function()
+				local open = not Store.pref("filterAdvancedOpen")
+				Store.setPref("filterAdvancedOpen", open)
+				advBody.Visible = open
+				advToggle.setIcon(if open then "chevron-small-up" else "chevron-small-down")
+			end,
+		})
+		advBody = UI.frame(holder, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 7, Visible = Store.pref("filterAdvancedOpen") })
+		UI.list(advBody, 6)
+		UI.label(advBody, { text = "카테고리", textSize = 12, weight = "SemiBold", color = "text2", order = 1 })
+		local catItems = { { "", "전체" } }
+		for _, c in Catalog.CATEGORIES do
+			table.insert(catItems, { c.id, c.label })
+		end
+		local currentCat = categoryOverride
+		if currentCat == nil then
+			currentCat = if currentView and currentView.spec and currentView.spec.category then currentView.spec.category else ""
+		end
+		UI.radioGroup(advBody, {
+			items = catItems,
+			value = currentCat,
+			order = 2,
+			onChange = function(v)
+				categoryOverride = v
+				onChange()
+			end,
+		})
 		applyFree()
 		return holder
 	end
@@ -709,7 +754,6 @@ function Shop.mount(gui: GuiObject, ctx)
 	-- Views
 	---------------------------------------------------------------------------
 	local history = {}
-	local currentView = nil
 	local viewFrame = nil
 	local viewToken = 0
 
@@ -1434,44 +1478,6 @@ function Shop.mount(gui: GuiObject, ctx)
 		-- limited / in-game-only details, and the resale price chart on request
 		local limitedBox = UI.frame(scroll, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 5, Visible = false })
 		UI.list(limitedBox, 6)
-		local function drawChart(holder, data)
-			UI.clear(holder)
-			local points = data.points
-			if #points == 0 then
-				UI.label(holder, { text = "가격 기록 없음", textSize = 12, color = "text3", order = 1 })
-				return
-			end
-			local first = math.max(1, #points - 89) -- last 90 days at most
-			local maxP = 0
-			for i = first, #points do
-				maxP = math.max(maxP, points[i].price)
-			end
-			UI.label(holder, {
-				text = ("최고 R$ %s · 평균 R$ %s · %d일"):format(Util.formatNumber(maxP), Util.formatNumber(math.floor(data.average or 0)), #points - first + 1),
-				textSize = 12,
-				color = "text2",
-				order = 1,
-			})
-			local plot = UI.box(holder, "surface", { Size = UDim2.new(1, 0, 0, 110), LayoutOrder = 2, ClipsDescendants = true }, 6)
-			local n = #points - first + 1
-			for i = first, #points do
-				local p = points[i]
-				local h = if maxP > 0 then math.max(p.price / maxP, 0.02) else 0.02
-				local bar = UI.new("Frame", {
-					BorderSizePixel = 0,
-					BackgroundColor3 = Theme.accent(),
-					AnchorPoint = Vector2.new(0, 1),
-					Position = UDim2.new((i - first) / n, 1, 1, 0),
-					Size = UDim2.new(1 / n, -2, h, 0),
-					Parent = plot,
-				})
-				UI.tooltip(bar, ("%s · R$ %s%s"):format(
-					DateTime.fromUnixTimestamp(p.time):FormatUniversalTime("YYYY-MM-DD", "en-us"),
-					Util.formatNumber(p.price),
-					if p.volume then ("  (%s개 거래)"):format(Util.formatNumber(p.volume)) else ""
-				))
-			end
-		end
 		local function limitedRefresh()
 			UI.clear(limitedBox)
 			limitedBox.Visible = item.Limited ~= nil or item.InGameOnly == true
@@ -1527,7 +1533,7 @@ function Shop.mount(gui: GuiObject, ctx)
 								loadBtn.inst.Visible = true
 								return
 							end
-							drawChart(chartHolder, data)
+							PriceChart.draw(chartHolder, data, item)
 						end)
 					end,
 				})
@@ -1691,8 +1697,71 @@ function Shop.mount(gui: GuiObject, ctx)
 				end
 			end))
 			playRefresh()
-		elseif not isEmote then
-			UI.label(scroll, { text = "Shift+클릭으로 목록에서 바로 입고 벗을 수 있음", textSize = 11, color = "text3", order = 7 })
+		end
+
+		if item.ItemType ~= "Bundle" then
+			local adv = UI.frame(scroll, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 8 })
+			UI.list(adv, 6)
+			local advList
+			local advBtn
+			advBtn = UI.button(adv, {
+				text = "고급 정보 보기",
+				icon = "chevron-small-down",
+				kind = "link",
+				autoX = true,
+				size = UDim2.new(0, 0, 0, 22),
+				textSize = 12,
+				order = 1,
+				onClick = function()
+					if advList then
+						advList.Visible = not advList.Visible
+						advBtn.setIcon(if advList.Visible then "chevron-small-up" else "chevron-small-down")
+						return
+					end
+					advBtn.setIcon("chevron-small-up")
+					advList = UI.box(adv, "surface", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 2 }, 8)
+					UI.padding(advList, 10, 10, 8, 8)
+					UI.list(advList, 4)
+					local loadingL = UI.label(advList, { text = "불러오는 중...", textSize = 12, color = "text3" })
+					task.spawn(function()
+						local info, err = Catalog.assetInfo(item.Id)
+						if my ~= viewToken then
+							return
+						end
+						loadingL:Destroy()
+						if not info then
+							UI.label(advList, { text = "불러오지 못함: " .. tostring(err), textSize = 12, color = "error", wrap = true, autoY = true })
+							return
+						end
+						local function when(iso: string?): string?
+							local ok, dt = pcall(DateTime.fromIsoDate, iso)
+							return if ok and dt then dt:FormatLocalTime("YYYY-MM-DD HH:mm", "en-us") else nil
+						end
+						local rows = {
+							{ "카테고리", info.category, "Roblox 마켓플레이스 분류" },
+							{ "착용 부위", Rig.TYPE_LABEL[item.AssetType] or item.AssetType, "이 아이템이 붙는 자리 (에셋 종류)" },
+							{ "만든 날짜", when(info.created), "처음 올라온 때 (내 컴퓨터 시간)" },
+							{ "수정한 날짜", when(info.updated), "마지막으로 바뀐 때 (내 컴퓨터 시간)" },
+							{ "1인당 구매 한도", if info.limitPerUser and info.limitPerUser > 0 then tostring(info.limitPerUser) else nil, "한 계정이 원가로 살 수 있는 개수" },
+							{ "판매 위치", info.saleLocation, "Shop = 마켓플레이스, Experiences = 게임 안" },
+							{ "판매량", if info.sales and info.sales > 0 then Util.formatNumber(info.sales) else nil, "Roblox가 공개하는 판매 수 (대부분 0으로 나옴)" },
+						}
+						for i, r in rows do
+							if r[2] then
+								local row = UI.frame(advList, { Size = UDim2.new(1, 0, 0, 20), LayoutOrder = i })
+								local nameL = UI.label(row, { text = r[1], textSize = 12, color = "text2", autoX = true, size = UDim2.new(0, 0, 1, 0) })
+								local tipIcon = UI.icon(row, { name = "circle-i", size = 14, color = "text3", position = UDim2.new(0, 0, 0.5, -7) })
+								task.defer(function()
+									-- right after the label's width is known
+									tipIcon.Position = UDim2.new(0, nameL.TextBounds.X + 4, 0.5, -7)
+								end)
+								UI.tooltip(tipIcon, r[3])
+								UI.label(row, { text = tostring(r[2]), textSize = 12, weight = "Medium", align = Enum.TextXAlignment.Right, size = UDim2.new(0.6, 0, 1, 0), position = UDim2.new(1, 0, 0, 0), anchor = Vector2.new(1, 0) })
+							end
+						end
+					end)
+				end,
+			})
 		end
 
 		local idRow = UI.frame(scroll, { Size = UDim2.new(1, 0, 0, 30), LayoutOrder = 8 })
@@ -1802,8 +1871,27 @@ function Shop.mount(gui: GuiObject, ctx)
 					return
 				end
 				task.wait()
-				for i = 1, math.min(#items, relatedCols() * 2) do
+				local first = math.min(#items, relatedCols() * 2)
+				for i = 1, first do
 					makeCard(relatedGrid, items[i], i)
+				end
+				if #items > first then
+					local moreBtn
+					moreBtn = UI.button(related, {
+						text = ("더 보기 (%d)"):format(#items - first),
+						kind = "secondary",
+						autoX = true,
+						size = UDim2.new(0, 0, 0, 28),
+						textSize = 12,
+						order = 2,
+						onClick = function()
+							moreBtn.inst:Destroy()
+							for i = first + 1, #items do
+								makeCard(relatedGrid, items[i], i)
+							end
+							refreshEquipped()
+						end,
+					})
 				end
 				refreshEquipped()
 				warmBundles(items)
@@ -2404,6 +2492,21 @@ function Shop.mount(gui: GuiObject, ctx)
 			autoY = true,
 			order = 1,
 		})
+		UI.button(about, {
+			text = "라이선스 보기",
+			kind = "secondary",
+			autoX = true,
+			size = UDim2.new(0, 0, 0, 28),
+			textSize = 12,
+			order = 2,
+			onClick = function()
+				-- src/License.txt (Rojo: a StringValue), a copy of LICENSE
+				local sv = script.Parent:FindFirstChild("License")
+				local modal = UI.modal(root, { title = "라이선스", width = 460, height = 520 })
+				local l = UI.label(modal.body, { text = if sv and sv:IsA("StringValue") then sv.Value else "MIT", textSize = 12, color = "text2", wrap = true, autoY = true, order = 1 })
+				l.TextYAlignment = Enum.TextYAlignment.Top
+			end,
+		})
 	end
 
 	---------------------------------------------------------------------------
@@ -2514,9 +2617,23 @@ function Shop.mount(gui: GuiObject, ctx)
 	end)
 
 	function rerunWithFilters()
+		local override = categoryOverride
+		categoryOverride = nil
 		if currentView and currentView.kind == "results" then
-			local spec = currentSpec({ keyword = currentView.spec.keyword, category = currentView.spec.category, sub = currentView.spec.sub })
-			navigate({ kind = "results", spec = spec, title = currentView.title }, true)
+			local category, sub, title = currentView.spec.category, currentView.spec.sub, currentView.title
+			if override ~= nil and override ~= (category or "") then
+				local cat = Catalog.category(override)
+				category, sub = if override == "" then nil else override, nil
+				if (currentView.spec.keyword or "") == "" then
+					title = if cat then cat.label else "전체"
+				end
+			end
+			local spec = currentSpec({ keyword = currentView.spec.keyword, category = category, sub = sub })
+			navigate({ kind = "results", spec = spec, title = title }, true)
+		elseif override ~= nil and override ~= "" then
+			-- picked a category from the home page: show it
+			local cat = Catalog.category(override)
+			navigate({ kind = "results", spec = currentSpec({ category = override, keyword = searchBox.Text }), title = if cat then cat.label else "" })
 		end
 	end
 

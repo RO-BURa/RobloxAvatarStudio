@@ -702,6 +702,12 @@ local LINK_PATTERNS = {
 	{ "group", "roblox%.com/groups/(%d+)" },
 	{ "group", "roblox%.com/communities/(%d+)" },
 }
+local LINK_URL = {
+	catalog = "https://www.roblox.com/catalog/%d",
+	bundle = "https://www.roblox.com/bundles/%d",
+	user = "https://www.roblox.com/users/%d/profile",
+	group = "https://www.roblox.com/communities/%d",
+}
 function Catalog.parseLinks(text: string?)
 	local out, seen = {}, {}
 	if type(text) ~= "string" or text == "" then
@@ -714,7 +720,7 @@ function Catalog.parseLinks(text: string?)
 			local n = tonumber(id)
 			if n and not seen[key] then
 				seen[key] = true
-				table.insert(out, { kind = p[1], id = n })
+				table.insert(out, { kind = p[1], id = n, url = (LINK_URL[p[1]]):format(n) })
 			end
 		end
 	end
@@ -742,6 +748,43 @@ function Catalog.groupName(id: number): string?
 		return data.name
 	end
 	return nil
+end
+
+-- Extra details of an asset from the public web APIs (economy v2 details +
+-- catalog v1 details): { category, created, updated, sales, limitPerUser,
+-- saleLocation } (fields may be nil) or nil, err
+local infoCache = {}
+function Catalog.assetInfo(id: number)
+	if infoCache[id] then
+		return infoCache[id]
+	end
+	local info = {}
+	local okE, bodyE = Util.pcallRetry(Relay.get, ("https://economy.roblox.com/v2/assets/%d/details"):format(id))
+	if okE then
+		local okJ, d = Util.jsonDecode(bodyE)
+		if okJ and type(d) == "table" then
+			info.created = if type(d.Created) == "string" then d.Created else nil
+			info.updated = if type(d.Updated) == "string" then d.Updated else nil
+			info.sales = tonumber(d.Sales)
+			info.limited = d.IsLimited == true or d.IsLimitedUnique == true
+		end
+	end
+	local okC, bodyC = Util.pcallRetry(Relay.get, ("https://catalog.roblox.com/v1/catalog/items/%d/details?itemType=Asset"):format(id))
+	if okC then
+		local okJ, d = Util.jsonDecode(bodyC)
+		if okJ and type(d) == "table" then
+			local tax = type(d.taxonomy) == "table" and d.taxonomy[1]
+			info.category = if type(tax) == "table" and type(tax.taxonomyName) == "string" then tax.taxonomyName else nil
+			info.limitPerUser = tonumber(d.quantityLimitPerUser)
+			info.saleLocation = if type(d.saleLocationType) == "string" then d.saleLocationType else nil
+			info.created = info.created or (if type(d.itemCreatedUtc) == "string" then d.itemCreatedUtc else nil)
+		end
+	end
+	if not okE and not okC then
+		return nil, tostring(bodyE)
+	end
+	infoCache[id] = info
+	return info
 end
 
 -- Resale price history of a limited (public web API, through LocalRobloxRelay).
@@ -775,7 +818,7 @@ function Catalog.resaleData(item)
 	table.sort(points, function(a, b)
 		return a.time < b.time
 	end)
-	return { points = points, average = tonumber(data.recentAveragePrice) }
+	return { points = points, average = tonumber(data.recentAveragePrice), original = tonumber(data.originalPrice) }
 end
 
 function Catalog.itemDetails(id: number, itemType: string)

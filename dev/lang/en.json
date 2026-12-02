@@ -2198,5 +2198,97 @@
  [
   "게임",
   "Game"
+ ],
+ [
+  "평균 가격",
+  "Average price"
+ ],
+ [
+  "거래량",
+  "Volume"
+ ],
+ [
+  "원래 가격",
+  "Original price"
+ ],
+ [
+  "%d일",
+  "%d days"
+ ],
+ [
+  "우클릭: 링크 복사",
+  "Right-click: copy link"
+ ],
+ [
+  "고급",
+  "Advanced"
+ ],
+ [
+  "고급 정보 보기",
+  "Show advanced info"
+ ],
+ [
+  "Roblox 마켓플레이스 분류",
+  "Roblox Marketplace category"
+ ],
+ [
+  "착용 부위",
+  "Placement"
+ ],
+ [
+  "이 아이템이 붙는 자리 (에셋 종류)",
+  "Where it goes on the body (asset type)"
+ ],
+ [
+  "만든 날짜",
+  "Created"
+ ],
+ [
+  "처음 올라온 때 (내 컴퓨터 시간)",
+  "When it was first uploaded (your local time)"
+ ],
+ [
+  "수정한 날짜",
+  "Updated"
+ ],
+ [
+  "마지막으로 바뀐 때 (내 컴퓨터 시간)",
+  "When it last changed (your local time)"
+ ],
+ [
+  "1인당 구매 한도",
+  "Limit per user"
+ ],
+ [
+  "한 계정이 원가로 살 수 있는 개수",
+  "How many one account can buy at the original price"
+ ],
+ [
+  "판매 위치",
+  "Sale location"
+ ],
+ [
+  "Shop = 마켓플레이스, Experiences = 게임 안",
+  "Shop = Marketplace, Experiences = inside games"
+ ],
+ [
+  "판매량",
+  "Sales"
+ ],
+ [
+  "Roblox가 공개하는 판매 수 (대부분 0으로 나옴)",
+  "Sales count Roblox makes public (usually 0)"
+ ],
+ [
+  "더 보기 (%d)",
+  "Show more (%d)"
+ ],
+ [
+  "라이선스 보기",
+  "View license"
+ ],
+ [
+  "라이선스",
+  "License"
  ]
 ]
