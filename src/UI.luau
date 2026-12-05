@@ -1267,4 +1267,38 @@ function UI.itemTag(thumb: GuiObject, item, z: number?): Frame
 	return tag
 end
 
+-- Keep a floating frame (viewport panel, cards) inside the viewport: a saved
+-- position from a bigger window could leave it off screen. Moves it in when the
+-- viewport or the frame changes size; the saved position itself is untouched.
+function UI.keepOnScreen(frame: GuiObject, screen: LayerCollector)
+	local function fix()
+		local s = screen.AbsoluteSize
+		if s.X <= 0 or s.Y <= 0 or not frame.Visible then
+			return
+		end
+		local p = frame.AbsolutePosition - screen.AbsolutePosition
+		local z = frame.AbsoluteSize
+		local dx, dy = 0, 0
+		if p.X + z.X > s.X then
+			dx = s.X - (p.X + z.X)
+		end
+		if p.X + dx < 0 then
+			dx = -p.X
+		end
+		if p.Y + z.Y > s.Y then
+			dy = s.Y - (p.Y + z.Y)
+		end
+		if p.Y + dy < 0 then
+			dy = -p.Y
+		end
+		if dx ~= 0 or dy ~= 0 then
+			frame.Position += UDim2.fromOffset(math.floor(dx), math.floor(dy))
+		end
+	end
+	screen:GetPropertyChangedSignal("AbsoluteSize"):Connect(fix)
+	frame:GetPropertyChangedSignal("AbsoluteSize"):Connect(fix)
+	frame:GetPropertyChangedSignal("Visible"):Connect(fix)
+	task.defer(fix)
+end
+
 return UI

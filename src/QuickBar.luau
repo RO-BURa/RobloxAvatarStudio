@@ -30,6 +30,7 @@ function QuickBar.mount(host, ctx)
 	}, 12)
 	UI.padding(bar, 6, 6, 6, 6)
 	UI.list(bar, 6, true, Enum.VerticalAlignment.Center)
+	UI.keepOnScreen(bar, screen)
 
 	-- drag handle
 	local grip = UI.new("TextButton", { Text = "", BackgroundTransparency = 1, Size = UDim2.fromOffset(16, 34), LayoutOrder = 0, Parent = bar })

@@ -25,6 +25,7 @@ local function floatCard(host, Store, id: string, title: string, width: number, 
 		ZIndex = 5,
 	}, 10)
 	card:SetAttribute("ASRoot", true)
+	UI.keepOnScreen(card, screen)
 
 	local head = UI.frame(card, { Size = UDim2.new(1, 0, 0, 36) })
 	UI.padding(head, 6, 6, 0, 0)
