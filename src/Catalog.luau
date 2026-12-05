@@ -198,6 +198,11 @@ local function applyRestrictions(item, raw, k)
 	item.Total = tonumber(raw[k.total])
 	item.CollectibleItemId = raw[k.collectibleId]
 	item.PriceStatus = raw[k.priceStatus]
+	-- an off-sale item can still carry its last price (Pants of Madness: Price = 1,
+	-- IsOffSale = true): the off-sale flags win
+	if raw.IsOffSale == true or raw.isOffSale == true or item.PriceStatus == "Off Sale" then
+		item.Price, item.OffSale = nil, true
+	end
 	if item.Limited then
 		local resale = tonumber(raw[k.resale])
 		local stockLeft = item.Remaining ~= nil and item.Remaining > 0 and item.PriceStatus ~= "Off Sale"
